@@ -1,18 +1,53 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 
 namespace LegendaryExplorerCore.Packages
 {
     /// <summary>
-    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, SFXPointOfInterest)
+    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, SFXPointOfInterest, and standalone lights)
     /// directly inside an <see cref="IMEPackage"/> with their standard components/modules and Level.Actors registration.
     /// </summary>
     public static class ActorCreator
     {
+        public static readonly IReadOnlyList<string> StandaloneLightActorClasses =
+        [
+            "PointLight",
+            "PointLightMovable",
+            "PointLightToggleable",
+            "SpotLight",
+            "SpotLightMovable",
+            "SpotLightToggleable",
+            "DirectionalLight",
+            "DirectionalLightToggleable",
+            "SkyLight"
+        ];
+
+        private static readonly Dictionary<string, (string ComponentClassName, string DefaultSubobjectName)> LightActorSpecs = new(StringComparer.Ordinal)
+        {
+            ["PointLight"] = ("PointLightComponent", "PointLightComponent0"),
+            ["PointLightMovable"] = ("PointLightComponent", "PointLightComponent0"),
+            ["PointLightToggleable"] = ("PointLightComponent", "PointLightComponent0"),
+            ["SpotLight"] = ("SpotLightComponent", "SpotLightComponent0"),
+            ["SpotLightMovable"] = ("SpotLightComponent", "SpotLightComponent0"),
+            ["SpotLightToggleable"] = ("SpotLightComponent", "SpotLightComponent0"),
+            ["DirectionalLight"] = ("DirectionalLightComponent", "DirectionalLightComponent0"),
+            ["DirectionalLightToggleable"] = ("DirectionalLightComponent", "DirectionalLightComponent0"),
+            ["SkyLight"] = ("SkyLightComponent", "SkyLightComponent0")
+        };
+
+        public static bool IsSupportedLightActorClass(string className) =>
+            !string.IsNullOrWhiteSpace(className) && LightActorSpecs.ContainsKey(className);
+
+        public static bool IsSupportedLightActorClass(MEGame game, string className) =>
+            game.IsMEGame()
+            && IsSupportedLightActorClass(className)
+            && GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className) != null;
         private const UnrealFlags.EObjectFlags NewActorFlags =
             UnrealFlags.EObjectFlags.Transactional |
             UnrealFlags.EObjectFlags.LoadForClient |
@@ -146,6 +181,57 @@ namespace LegendaryExplorerCore.Packages
                 modules,
                 CommonStructs.Vector3Prop(location ?? Vector3.Zero, LocationPropertyName(pcc.Game)),
                 new NameProperty("SFXPointOfInterest", "Tag")
+            ]);
+
+            RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);
+            return actor;
+        }
+
+        public static ExportEntry CreateLightActor(
+            IMEPackage pcc,
+            string lightActorClassName,
+            ExportEntry parent = null,
+            Vector3? location = null,
+            bool addToLevelActors = true,
+            IEntry componentArchetype = null,
+            PackageCache cache = null)
+        {
+            ValidatePackage(pcc);
+            if (string.IsNullOrWhiteSpace(lightActorClassName) || !LightActorSpecs.TryGetValue(lightActorClassName, out var spec))
+            {
+                throw new ArgumentException($"Unsupported light actor class '{lightActorClassName}'.", nameof(lightActorClassName));
+            }
+            if (GlobalUnrealObjectInfo.GetClassOrStructInfo(pcc.Game, lightActorClassName) is null)
+            {
+                throw new InvalidOperationException($"Light actor class '{lightActorClassName}' is not available in {pcc.Game}.");
+            }
+
+            ExportEntry actor = CreateActorExport(pcc, lightActorClassName, parent, cache);
+
+            byte[] preProp = StaticCollectionActor.CreateDefaultComponentPrePropBinary(pcc.Game, spec.ComponentClassName);
+            ExportEntry component = ExportCreator.CreateExport(
+                pcc,
+                spec.ComponentClassName,
+                spec.ComponentClassName,
+                actor,
+                indexed: true,
+                createWithStack: false,
+                prePropBinary: preProp,
+                cache: cache);
+            component.ObjectFlags |= NewSubobjectFlags;
+            component.Archetype = componentArchetype
+                ?? TryGetOrAddDefaultSubobjectArchetype(pcc, "Engine", lightActorClassName, spec.DefaultSubobjectName, spec.ComponentClassName);
+            component.WritePropertiesAndBinary(
+                [
+                    CommonStructs.GuidProp(Guid.NewGuid(), "LightGuid"),
+                    CommonStructs.GuidProp(Guid.NewGuid(), "LightmapGuid")
+                ],
+                LightComponent.Create());
+
+            actor.WriteProperties([
+                new ObjectProperty(component, "LightComponent"),
+                CommonStructs.Vector3Prop(location ?? Vector3.Zero, LocationPropertyName(pcc.Game)),
+                new NameProperty(lightActorClassName, "Tag")
             ]);
 
             RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);

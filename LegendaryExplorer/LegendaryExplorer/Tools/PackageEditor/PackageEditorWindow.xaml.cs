@@ -605,6 +605,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateInterpActorCommand { get; set; }
         public ICommand CreateEmitterCommand { get; set; }
         public ICommand CreatePointOfInterestCommand { get; set; }
+        public ICommand CreateLightActorCommand { get; set; }
         public ICommand CreateStaticMeshCollectionActorCommand { get; set; }
         public ICommand CreateStaticLightCollectionActorCommand { get; set; }
         public ICommand DeleteEntryCommand { get; set; }
@@ -737,6 +738,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateInterpActorCommand = new GenericCommand(() => CreateActorInPackage("InterpActor"), IsLoadedPackageME);
             CreateEmitterCommand = new GenericCommand(() => CreateActorInPackage("Emitter"), IsLoadedPackageME);
             CreatePointOfInterestCommand = new GenericCommand(() => CreateActorInPackage("SFXPointOfInterest"), () => Pcc != null && Pcc.Game.IsGame3());
+            CreateLightActorCommand = new RelayCommand(
+                param =>
+                {
+                    if (param is string lightClassName)
+                    {
+                        CreateActorInPackage(lightClassName);
+                    }
+                },
+                param => Pcc != null && param is string lightClassName && ActorCreator.IsSupportedLightActorClass(Pcc.Game, lightClassName));
             CreateStaticMeshCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticMeshCollectionActor)), IsLoadedPackageME);
             CreateStaticLightCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticLightCollectionActor)), IsLoadedPackageME);
             DeleteEntryCommand = new GenericCommand(DeleteEntry, EntryIsSelected);
@@ -1505,6 +1515,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         parent,
                         addToLevelActors: addToLevelActors,
                         moduleArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "SFXPointOfInterest", subobjectName: "tempSelectionModule", cache: cache),
+                        cache: cache),
+                    _ when ActorCreator.IsSupportedLightActorClass(className) => ActorCreator.CreateLightActor(
+                        Pcc,
+                        className,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, className, componentProperty: "LightComponent", cache: cache),
                         cache: cache),
                     _ => throw new ArgumentException($"Unsupported actor class '{className}'.", nameof(className))
                 };

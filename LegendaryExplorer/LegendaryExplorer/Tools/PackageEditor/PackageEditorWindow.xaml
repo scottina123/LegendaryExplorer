@@ -405,6 +405,30 @@
                               ToolTip="Creates a new Emitter with a ParticleSystemComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new SFXPointOfInterest" Command="{Binding CreatePointOfInterestCommand}"
                               ToolTip="Creates a new SFXPointOfInterest with a selection module in the level (or package) and registers it in Level.Actors (ME3/LE3 only)"/>
+                    <MenuItem Header="Create new Light" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}"
+                              ToolTip="Creates a new standalone light actor with its LightComponent in the level (or package) and registers it in Level.Actors">
+                        <MenuItem Header="PointLight" Command="{Binding CreateLightActorCommand}" CommandParameter="PointLight"
+                                  ToolTip="Shines in every direction. Baked, and can't change in game"/>
+                        <MenuItem Header="PointLightMovable" Command="{Binding CreateLightActorCommand}" CommandParameter="PointLightMovable"
+                                  ToolTip="Shines in every direction. Can move in game, so it lights and shadows at runtime"/>
+                        <MenuItem Header="PointLightToggleable" Command="{Binding CreateLightActorCommand}" CommandParameter="PointLightToggleable"
+                                  ToolTip="Shines in every direction. Kismet can turn it on and off; its shadows are baked"/>
+                        <Separator/>
+                        <MenuItem Header="SpotLight" Command="{Binding CreateLightActorCommand}" CommandParameter="SpotLight"
+                                  ToolTip="A cone of light. Baked, and can't change in game"/>
+                        <MenuItem Header="SpotLightMovable" Command="{Binding CreateLightActorCommand}" CommandParameter="SpotLightMovable"
+                                  ToolTip="A cone of light. Can move in game, so it lights and shadows at runtime"/>
+                        <MenuItem Header="SpotLightToggleable" Command="{Binding CreateLightActorCommand}" CommandParameter="SpotLightToggleable"
+                                  ToolTip="A cone of light. Kismet can turn it on and off; its shadows are baked"/>
+                        <Separator/>
+                        <MenuItem Header="DirectionalLight" Command="{Binding CreateLightActorCommand}" CommandParameter="DirectionalLight"
+                                  ToolTip="Light from one direction across the level, as sunlight. Baked, and can't change in game"/>
+                        <MenuItem Header="DirectionalLightToggleable" Command="{Binding CreateLightActorCommand}" CommandParameter="DirectionalLightToggleable"
+                                  ToolTip="Light from one direction across the level, as sunlight. Kismet can turn it on and off; its shadows are baked"/>
+                        <Separator/>
+                        <MenuItem Header="SkyLight" Command="{Binding CreateLightActorCommand}" CommandParameter="SkyLight"
+                                  ToolTip="Light from the whole sky, above and below. Baked"/>
+                    </MenuItem>
                     <Separator/>
                     <MenuItem Header="Create blank StaticMeshCollectionActor" Command="{Binding CreateStaticMeshCollectionActorCommand}"
                               ToolTip="Creates a new empty StaticMeshCollectionActor in the level (or package) and registers it in Level.Actors"/>

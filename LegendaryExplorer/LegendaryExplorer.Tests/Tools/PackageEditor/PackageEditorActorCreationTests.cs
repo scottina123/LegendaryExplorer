@@ -6,6 +6,7 @@ using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorer.Tests.Tools.PackageEditor;
@@ -25,6 +26,7 @@ public class PackageEditorActorCreationTests
             Assert.IsFalse(window.CreateInterpActorCommand.CanExecute(null));
             Assert.IsFalse(window.CreateEmitterCommand.CanExecute(null));
             Assert.IsFalse(window.CreatePointOfInterestCommand.CanExecute(null));
+            Assert.IsFalse(window.CreateLightActorCommand.CanExecute("PointLight"));
 
             using IMEPackage le2 = MEPackageHandler.CreateMemoryEmptyPackage("CreateMenuLE2.pcc", MEGame.LE2);
             SetWindowPackage(window, le2);
@@ -32,6 +34,11 @@ public class PackageEditorActorCreationTests
             Assert.IsTrue(window.CreateInterpActorCommand.CanExecute(null));
             Assert.IsTrue(window.CreateEmitterCommand.CanExecute(null));
             Assert.IsFalse(window.CreatePointOfInterestCommand.CanExecute(null));
+            foreach (string lightClass in ActorCreator.StandaloneLightActorClasses)
+            {
+                Assert.IsTrue(window.CreateLightActorCommand.CanExecute(lightClass), $"{lightClass} should be enabled for LE2.");
+            }
+            Assert.IsFalse(window.CreateLightActorCommand.CanExecute("InvalidLight"));
 
             using IMEPackage le3 = MEPackageHandler.CreateMemoryEmptyPackage("CreateMenuLE3.pcc", MEGame.LE3);
             SetWindowPackage(window, le3);
@@ -39,6 +46,10 @@ public class PackageEditorActorCreationTests
             Assert.IsTrue(window.CreateInterpActorCommand.CanExecute(null));
             Assert.IsTrue(window.CreateEmitterCommand.CanExecute(null));
             Assert.IsTrue(window.CreatePointOfInterestCommand.CanExecute(null));
+            foreach (string lightClass in ActorCreator.StandaloneLightActorClasses)
+            {
+                Assert.IsTrue(window.CreateLightActorCommand.CanExecute(lightClass), $"{lightClass} should be enabled for LE3.");
+            }
         }
         finally
         {
@@ -63,6 +74,10 @@ public class PackageEditorActorCreationTests
             window.CreateInterpActorCommand.Execute(null);
             window.CreateEmitterCommand.Execute(null);
             window.CreatePointOfInterestCommand.Execute(null);
+            foreach (string lightClass in ActorCreator.StandaloneLightActorClasses)
+            {
+                window.CreateLightActorCommand.Execute(lightClass);
+            }
 
             ExportEntry sma = package.Exports.Single(e => e.ClassName == "StaticMeshActor");
             ExportEntry interp = package.Exports.Single(e => e.ClassName == "InterpActor");
@@ -84,6 +99,14 @@ public class PackageEditorActorCreationTests
             CollectionAssert.Contains(levelBin.Actors, interp.UIndex);
             CollectionAssert.Contains(levelBin.Actors, emitter.UIndex);
             CollectionAssert.Contains(levelBin.Actors, poi.UIndex);
+
+            foreach (string lightClass in ActorCreator.StandaloneLightActorClasses)
+            {
+                ExportEntry light = package.Exports.Single(e => e.ClassName == lightClass);
+                Assert.AreEqual(level.UIndex, light.idxLink);
+                Assert.AreEqual(1, package.Exports.Count(e => e.idxLink == light.UIndex && e.IsA("LightComponent")));
+                CollectionAssert.Contains(levelBin.Actors, light.UIndex);
+            }
         }
         finally
         {

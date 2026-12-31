@@ -191,6 +191,77 @@ public class ActorCreatorTests
         Assert.AreEqual(group.UIndex, interp.idxLink);
         Assert.AreEqual(group.UIndex, emitter.idxLink);
         Assert.AreEqual(group.UIndex, poi.idxLink);
+
+        ExportEntry pointLight = ActorCreator.CreateLightActor(package, "PointLight", group);
+        Assert.AreEqual(group.UIndex, pointLight.idxLink);
+    }
+
+    [TestMethod]
+    [DataRow(MEGame.ME1)]
+    [DataRow(MEGame.ME2)]
+    [DataRow(MEGame.ME3)]
+    [DataRow(MEGame.LE1)]
+    [DataRow(MEGame.LE2)]
+    [DataRow(MEGame.LE3)]
+    public void CreateAllStandaloneLightActorsAcrossGames(MEGame game)
+    {
+        GlobalTest.Init();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage($"Lights_{game}.pcc", game);
+        ExportEntry levelExport = CreateEmptyLevel(package);
+        string expectedLocationProp = game.IsGame3() ? "location" : "Location";
+
+        (string ActorClass, string ComponentClass, string DefaultSubobject)[] expectedLights =
+        [
+            ("PointLight", "PointLightComponent", "PointLightComponent0"),
+            ("PointLightMovable", "PointLightComponent", "PointLightComponent0"),
+            ("PointLightToggleable", "PointLightComponent", "PointLightComponent0"),
+            ("SpotLight", "SpotLightComponent", "SpotLightComponent0"),
+            ("SpotLightMovable", "SpotLightComponent", "SpotLightComponent0"),
+            ("SpotLightToggleable", "SpotLightComponent", "SpotLightComponent0"),
+            ("DirectionalLight", "DirectionalLightComponent", "DirectionalLightComponent0"),
+            ("DirectionalLightToggleable", "DirectionalLightComponent", "DirectionalLightComponent0"),
+            ("SkyLight", "SkyLightComponent", "SkyLightComponent0")
+        ];
+
+        for (int i = 0; i < expectedLights.Length; i++)
+        {
+            var (actorClass, componentClass, defaultSubobject) = expectedLights[i];
+            Vector3 pos = new(i * 100f, 10f, 20f);
+            ExportEntry light = ActorCreator.CreateLightActor(package, actorClass, levelExport, location: pos);
+
+            Assert.AreEqual(actorClass, light.ClassName);
+            Assert.AreEqual(levelExport.UIndex, light.idxLink);
+            Assert.IsTrue(light.HasStack);
+            Assert.AreEqual(-1, light.NetIndex);
+            Assert.AreEqual(light.Class.UIndex, StateFrame.FromExport(light).StateNode);
+            Assert.AreEqual(actorClass, light.GetProperty<NameProperty>("Tag")?.Value.Name);
+            Assert.AreEqual(pos, CommonStructs.GetVector3(light.GetProperty<StructProperty>(expectedLocationProp)));
+
+            ExportEntry component = light.GetProperty<ObjectProperty>("LightComponent").ResolveToEntry(package) as ExportEntry;
+            Assert.IsNotNull(component);
+            Assert.AreEqual(light.UIndex, component.idxLink);
+            Assert.AreEqual(componentClass, component.ClassName);
+            Assert.AreEqual(-1, component.NetIndex);
+            Assert.AreEqual($"Engine.Default__{actorClass}.{defaultSubobject}", component.Archetype?.InstancedFullPath);
+            Assert.IsNotNull(component.GetProperty<StructProperty>("LightGuid"));
+            Assert.IsNotNull(component.GetProperty<StructProperty>("LightmapGuid"));
+            Assert.IsNotNull(ObjectBinary.From<LightComponent>(component));
+
+            Level levelBin = ObjectBinary.From<Level>(levelExport);
+            CollectionAssert.Contains(levelBin.Actors, light.UIndex);
+        }
+
+        Assert.IsNull(package.FindExport("Engine"), "Engine should be imported as a Package import, not created as an export.");
+    }
+
+    [TestMethod]
+    public void CreateLightActorRejectsUnsupportedClass()
+    {
+        GlobalTest.Init();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("InvalidLight.pcc", MEGame.LE3);
+        Assert.ThrowsExactly<ArgumentException>(() => ActorCreator.CreateLightActor(package, "NotALight"));
     }
 
     private static ExportEntry CreateEmptyLevel(IMEPackage package)
