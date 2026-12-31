@@ -233,6 +233,25 @@
                       Click="UpgradeToActor_Click"
                       Tag="UpgradeToActor"
                       Visibility="Collapsed"/>
+            <MenuItem Header="Add blank StaticMeshCollectionActor"
+                      ToolTip="Creates a new empty StaticMeshCollectionActor under this Level and registers it in Level.Actors."
+                      Click="AddBlankStaticMeshCollectionActor_Click"
+                      Tag="AddBlankStaticMeshCollectionActor"
+                      Visibility="Collapsed"/>
+            <MenuItem Header="Add blank StaticLightCollectionActor"
+                      ToolTip="Creates a new empty StaticLightCollectionActor under this Level and registers it in Level.Actors."
+                      Click="AddBlankStaticLightCollectionActor_Click"
+                      Tag="AddBlankStaticLightCollectionActor"
+                      Visibility="Collapsed"/>
+            <MenuItem Header="Add StaticMeshComponent to collection"
+                      ToolTip="Generates a new StaticMeshComponent under this StaticMeshCollectionActor and appends it to StaticMeshComponents and its transform list."
+                      Click="AddStaticMeshComponentToCollection_Click"
+                      Tag="AddStaticMeshComponentToCollection"
+                      Visibility="Collapsed"/>
+            <MenuItem Header="Add LightComponent to collection"
+                      ToolTip="Generates a new LightComponent under this StaticLightCollectionActor and appends it to LightComponents and its transform list."
+                      Tag="AddLightComponentToCollection"
+                      Visibility="Collapsed"/>
             <MenuItem Header="Strip LightMap"
                       ToolTip="Removes embedded lightmap data from this StaticMeshComponent export."
                       Click="StripLightmap_Click"
@@ -377,6 +396,11 @@
                     <MenuItem Header="Create blank texture" ToolTip="Creates a blank texture based on input parameters such as pixel format" Command="{Binding CreateTextureCommand}"/>
                     <MenuItem Header="Create new morph…" Command="{Binding CreateMorphCommand}"
                               ToolTip="Build and preview a BioMorphFace with hair and gear from the LE1, LE2 or LE3 Asset Database"/>
+                    <Separator/>
+                    <MenuItem Header="Create blank StaticMeshCollectionActor" Command="{Binding CreateStaticMeshCollectionActorCommand}"
+                              ToolTip="Creates a new empty StaticMeshCollectionActor in the level (or package) and registers it in Level.Actors"/>
+                    <MenuItem Header="Create blank StaticLightCollectionActor" Command="{Binding CreateStaticLightCollectionActorCommand}"
+                              ToolTip="Creates a new empty StaticLightCollectionActor in the level (or package) and registers it in Level.Actors"/>
                 </MenuItem>
 
                 <MenuItem Header="Options" Padding="4">
@@ -768,6 +792,20 @@
                                                 Visibility="{Binding CanCreateSubsequence, Converter={StaticResource BoolToVisibilityConverter}}"
                                                 Click="CreateRowEmptySubsequence_Click" ToolTip="Create empty subsequence"
                                                 AutomationProperties.Name="Create empty subsequence">
+                                            <fa5:FontAwesome Icon="Solid_Plus" Width="11" Height="11"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        </Button>
+                                        <Button x:Name="AddCollectionComponentButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                Visibility="{Binding CanAddCollectionComponent, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                Click="AddRowCollectionComponent_Click" ToolTip="{Binding AddCollectionComponentToolTip}"
+                                                AutomationProperties.Name="{Binding AddCollectionComponentToolTip}">
+                                            <fa5:FontAwesome Icon="Solid_Plus" Width="11" Height="11"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        </Button>
+                                        <Button x:Name="AddLevelCollectionButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                Visibility="{Binding CanAddLevelCollection, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                Click="AddRowLevelCollection_Click" ToolTip="Add blank collection actor to level"
+                                                AutomationProperties.Name="Add blank collection actor to level">
                                             <fa5:FontAwesome Icon="Solid_Plus" Width="11" Height="11"
                                                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                                         </Button>

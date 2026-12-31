@@ -201,6 +201,15 @@ namespace LegendaryExplorer.SharedUI
         public string AddInterpChildToolTip => Entry?.ClassName == "InterpData"
             ? "Add InterpGroup to InterpData" : "Add InterpTrack to group";
 
+        public bool CanAddCollectionComponent => Entry is ExportEntry export
+                                                 && StaticCollectionActor.IsStaticCollectionActor(export);
+
+        public string AddCollectionComponentToolTip => Entry?.ClassName == nameof(StaticMeshCollectionActor)
+            ? "Add StaticMeshComponent to collection"
+            : "Add LightComponent to collection";
+
+        public bool CanAddLevelCollection => Entry is ExportEntry { IsDefaultObject: false, ClassName: "Level" };
+
         public bool CanShiftInterpTrackMove => PackageEditorExperimentsM.CanShiftInterpTrackMove(Entry);
 
         public bool CanEditWwiseAudioSettings => Entry is ExportEntry export
@@ -332,6 +341,9 @@ namespace LegendaryExplorer.SharedUI
                 OnPropertyChanged(nameof(IsSequenceObject));
                 OnPropertyChanged(nameof(CanAddInterpChild));
                 OnPropertyChanged(nameof(AddInterpChildToolTip));
+                OnPropertyChanged(nameof(CanAddCollectionComponent));
+                OnPropertyChanged(nameof(AddCollectionComponentToolTip));
+                OnPropertyChanged(nameof(CanAddLevelCollection));
                 OnPropertyChanged(nameof(CanShiftInterpTrackMove));
                 OnPropertyChanged(nameof(CanEditWwiseAudioSettings));
                 RefreshOpenInToolActions();

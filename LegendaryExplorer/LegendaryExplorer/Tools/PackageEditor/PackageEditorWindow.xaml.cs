@@ -601,6 +601,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateObjectReferencerCommand { get; set; }
         public ICommand CreateTextureCommand { get; set; }
         public ICommand CreateMorphCommand { get; set; }
+        public ICommand CreateStaticMeshCollectionActorCommand { get; set; }
+        public ICommand CreateStaticLightCollectionActorCommand { get; set; }
         public ICommand DeleteEntryCommand { get; set; }
         public ICommand ExportAllPropsCommand { get; set; }
         public ICommand ApplyBulkPropEditsCommand { get; set; }
@@ -727,6 +729,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateObjectReferencerCommand = new GenericCommand(CreateObjectReferencer, IsLoadedPackageME);
             CreateTextureCommand = new GenericCommand(CreateTexture, IsLoadedPackageME);
             CreateMorphCommand = new GenericCommand(CreateMorph, () => Pcc?.Game is MEGame.LE1 or MEGame.LE2 or MEGame.LE3);
+            CreateStaticMeshCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticMeshCollectionActor)), IsLoadedPackageME);
+            CreateStaticLightCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticLightCollectionActor)), IsLoadedPackageME);
             DeleteEntryCommand = new GenericCommand(DeleteEntry, EntryIsSelected);
 
             ExportAllPropsCommand = new GenericCommand(ExportAllProps, PackageIsLoaded);
@@ -1427,6 +1431,136 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             var package = ExportCreator.CreatePackageExport(Pcc, packName);
             GoToNumber(package.UIndex);
+        }
+
+        private ExportEntry ResolveBlankCollectionParent(ExportEntry explicitParent = null)
+        {
+            if (explicitParent is not null)
+            {
+                return explicitParent;
+            }
+            if (TryGetSelectedExport(out ExportEntry selectedExport) && selectedExport.ClassName == "Level")
+            {
+                return selectedExport;
+            }
+            if (Pcc?.FindExport("TheWorld.PersistentLevel") is ExportEntry { ClassName: "Level" } persistentLevel)
+            {
+                return persistentLevel;
+            }
+            if (Pcc?.Exports.FirstOrDefault(e => e.ClassName == "Level" && !e.IsDefaultObject) is { } firstLevel)
+            {
+                return firstLevel;
+            }
+            return TryGetSelectedExport(out ExportEntry fallbackExport) ? fallbackExport : null;
+        }
+
+        private bool CreateBlankCollectionActor(string className, ExportEntry explicitParent = null)
+        {
+            if (Pcc is null)
+            {
+                return false;
+            }
+
+            ExportEntry parent = ResolveBlankCollectionParent(explicitParent);
+            ExportEntry collection;
+            try
+            {
+                using var cache = new PackageCache();
+                using var scope = PackageEditScope.Begin(Pcc);
+                collection = StaticCollectionActor.CreateBlankCollectionActor(Pcc, className, parent, addToLevelActors: parent?.ClassName == "Level", cache: cache);
+                scope.Complete();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Failed to create {className}:\n\n{ex.Message}", $"Create {className}",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            GoToNumber(collection.UIndex);
+            return true;
+        }
+
+        private void AddBlankStaticMeshCollectionActor_Click(object sender, RoutedEventArgs e)
+        {
+            ExportEntry level = ResolveContextOrSelectedExport(sender);
+            CreateBlankCollectionActor(nameof(StaticMeshCollectionActor), level is { ClassName: "Level" } ? level : null);
+        }
+
+        private void AddBlankStaticLightCollectionActor_Click(object sender, RoutedEventArgs e)
+        {
+            ExportEntry level = ResolveContextOrSelectedExport(sender);
+            CreateBlankCollectionActor(nameof(StaticLightCollectionActor), level is { ClassName: "Level" } ? level : null);
+        }
+
+        private void AddStaticMeshComponentToCollection_Click(object sender, RoutedEventArgs e)
+        {
+            ExportEntry collection = ResolveContextOrSelectedExport(sender);
+            AddStaticMeshComponentToCollection(collection);
+        }
+
+        private bool AddStaticMeshComponentToCollection(ExportEntry collection)
+        {
+            if (Pcc is null || collection is not { ClassName: nameof(StaticMeshCollectionActor), IsDefaultObject: false })
+            {
+                return false;
+            }
+
+            ExportEntry component;
+            try
+            {
+                using var cache = new PackageCache();
+                using var scope = PackageEditScope.Begin(Pcc);
+                IEntry archetype = Tools.LevelEditor.ActorCreation.TryResolveCollectionComponentArchetype(Pcc, "StaticMeshComponent", cache);
+                component = StaticCollectionActor.CreateStaticMeshComponentInCollection(collection, archetype: archetype, cache: cache);
+                scope.Complete();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Failed to create StaticMeshComponent:\n\n{ex.Message}", "Add StaticMeshComponent",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            GoToNumber(component.UIndex);
+            return true;
+        }
+
+        private bool AddLightComponentToCollection(ExportEntry collection, string lightComponentClassName)
+        {
+            if (Pcc is null || collection is not { ClassName: nameof(StaticLightCollectionActor), IsDefaultObject: false })
+            {
+                return false;
+            }
+
+            ExportEntry component;
+            try
+            {
+                using var cache = new PackageCache();
+                using var scope = PackageEditScope.Begin(Pcc);
+                IEntry archetype = Tools.LevelEditor.ActorCreation.TryResolveCollectionComponentArchetype(Pcc, lightComponentClassName, cache);
+                component = StaticCollectionActor.CreateLightComponentInCollection(collection, lightComponentClassName, archetype: archetype, cache: cache);
+                scope.Complete();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Failed to create {lightComponentClassName}:\n\n{ex.Message}", $"Add {lightComponentClassName}",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            GoToNumber(component.UIndex);
+            return true;
+        }
+
+        private ExportEntry ResolveContextOrSelectedExport(object sender)
+        {
+            if (sender is MenuItem { Parent: ContextMenu contextMenu } && TryGetContextMenuExport(contextMenu, out var contextExport))
+            {
+                return contextExport;
+            }
+            TryGetSelectedExport(out ExportEntry selectedExport);
+            return selectedExport;
         }
 
         private void CreateObjectRedirector()
@@ -2473,6 +2607,84 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     AddInterpTrackTo(export);
                 }
+            }
+
+            e.Handled = true;
+        }
+
+        private void AddRowCollectionComponent_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ExportEntry export } node } button
+                && ReferenceEquals(export.FileRef, Pcc) && node.CanAddCollectionComponent)
+            {
+                if (export.ClassName == nameof(StaticMeshCollectionActor))
+                {
+                    if (AddStaticMeshComponentToCollection(export))
+                    {
+                        node.IsExpanded = true;
+                    }
+                }
+                else if (export.ClassName == nameof(StaticLightCollectionActor))
+                {
+                    var menu = new ContextMenu
+                    {
+                        PlacementTarget = button,
+                        Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+                    };
+                    foreach (string lightClass in StaticCollectionActor.GetSupportedLightComponentClasses(Pcc.Game))
+                    {
+                        string className = lightClass;
+                        var item = new MenuItem { Header = $"Add {className}" };
+                        item.Click += (_, _) =>
+                        {
+                            if (AddLightComponentToCollection(export, className))
+                            {
+                                node.IsExpanded = true;
+                            }
+                        };
+                        menu.Items.Add(item);
+                    }
+                    if (menu.Items.Count > 0)
+                    {
+                        menu.IsOpen = true;
+                    }
+                }
+            }
+
+            e.Handled = true;
+        }
+
+        private void AddRowLevelCollection_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ExportEntry export } node } button
+                && ReferenceEquals(export.FileRef, Pcc) && node.CanAddLevelCollection)
+            {
+                var menu = new ContextMenu
+                {
+                    PlacementTarget = button,
+                    Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+                };
+                var addMeshCollectionItem = new MenuItem { Header = "Add blank StaticMeshCollectionActor" };
+                addMeshCollectionItem.Click += (_, _) =>
+                {
+                    if (CreateBlankCollectionActor(nameof(StaticMeshCollectionActor), export))
+                    {
+                        node.IsExpanded = true;
+                    }
+                };
+                menu.Items.Add(addMeshCollectionItem);
+
+                var addLightCollectionItem = new MenuItem { Header = "Add blank StaticLightCollectionActor" };
+                addLightCollectionItem.Click += (_, _) =>
+                {
+                    if (CreateBlankCollectionActor(nameof(StaticLightCollectionActor), export))
+                    {
+                        node.IsExpanded = true;
+                    }
+                };
+                menu.Items.Add(addLightCollectionItem);
+
+                menu.IsOpen = true;
             }
 
             e.Handled = true;
@@ -6717,6 +6929,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                     MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
                     MatineeHelper.AddToParentInterpList(movedExport);
+                    StaticCollectionActor.SynchronizeCollectionMembership(movedExport, oldParent, newParent);
                 }
             }
             else
@@ -9344,24 +9557,28 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         AddToInterpList(newEntry);
                     }
 
-                    if (sourceEntry is ExportEntry sourceExport && sourceEntry.Parent is ExportEntry sourceLink && targetLinkEntry is ExportEntry targetLink && newEntry is ExportEntry newExp)
+                    if (targetLinkEntry is ExportEntry targetLink && newEntry is ExportEntry newExp
+                        && StaticCollectionActor.IsCompatibleComponent(targetLink, newExp))
                     {
-                        if (sourceLink.ClassName == "StaticMeshCollectionActor" && targetLink.ClassName == "StaticMeshCollectionActor" && newExp.ClassName == "StaticMeshComponent")
+                        System.Numerics.Matrix4x4? transform = null;
+                        if (sourceEntry is ExportEntry sourceExport && sourceExport.Parent is ExportEntry sourceLink)
                         {
-                            var sourceCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(sourceLink);
-                            var targetCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(targetLink);
-
-                            var sourceIndex = sourceCollectionBin.Components.IndexOf(sourceEntry.UIndex);
-                            if (sourceIndex >= 0 && sourceIndex < sourceCollectionBin.LocalToWorldTransforms.Count)
+                            if (StaticCollectionActor.IsStaticCollectionActor(sourceLink)
+                                && ObjectBinary.From(sourceLink) is StaticCollectionActor sourceCollectionBin)
                             {
-                                // Must write before serializing out
-                                targetCollectionBin.Components.Add(newEntry.UIndex);
-                                targetLink.WriteProperty(new ArrayProperty<ObjectProperty>(targetCollectionBin.Components.Select(x => new ObjectProperty(x)), "StaticMeshComponents"));
-
-                                targetCollectionBin.LocalToWorldTransforms.Add(sourceCollectionBin.LocalToWorldTransforms[sourceIndex]);
-                                targetLink.WriteBinary(targetCollectionBin);
+                                int sourceIndex = sourceCollectionBin.Components.IndexOf(sourceExport.UIndex);
+                                if (sourceIndex >= 0 && sourceIndex < sourceCollectionBin.LocalToWorldTransforms.Count)
+                                {
+                                    transform = sourceCollectionBin.LocalToWorldTransforms[sourceIndex];
+                                }
+                            }
+                            else if (!sourceLink.IsDefaultObject && !sourceLink.IsClass && sourceLink.IsA("Actor"))
+                            {
+                                transform = ActorUtils.GetLocalToWorld(sourceLink);
                             }
                         }
+
+                        StaticCollectionActor.AddComponent(targetLink, newExp, transform);
                     }
 
                     //sw.Stop();
@@ -10613,6 +10830,45 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 upgradeToActorMenuItem.Visibility = hasExport && Tools.LevelEditor.CollectionMemberUpgrade.IsCollectionMember(export)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            }
+
+            bool isLevelExport = hasExport && export.ClassName == "Level" && !export.IsDefaultObject;
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "AddBlankStaticMeshCollectionActor")) is { } addBlankSmcaItem)
+            {
+                addBlankSmcaItem.Visibility = isLevelExport ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "AddBlankStaticLightCollectionActor")) is { } addBlankSlcaItem)
+            {
+                addBlankSlcaItem.Visibility = isLevelExport ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "AddStaticMeshComponentToCollection")) is { } addSmcItem)
+            {
+                addSmcItem.Visibility = hasExport && export.ClassName == nameof(StaticMeshCollectionActor) && !export.IsDefaultObject
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "AddLightComponentToCollection")) is { } addLightSubmenu)
+            {
+                addLightSubmenu.Items.Clear();
+                if (hasExport && export.ClassName == nameof(StaticLightCollectionActor) && !export.IsDefaultObject && Pcc is not null)
+                {
+                    ExportEntry targetCollection = export;
+                    foreach (string lightClass in StaticCollectionActor.GetSupportedLightComponentClasses(Pcc.Game))
+                    {
+                        string className = lightClass;
+                        var lightItem = new MenuItem { Header = className };
+                        lightItem.Click += (_, _) => AddLightComponentToCollection(targetCollection, className);
+                        addLightSubmenu.Items.Add(lightItem);
+                    }
+                    addLightSubmenu.Visibility = addLightSubmenu.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
+                else
+                {
+                    addLightSubmenu.Visibility = Visibility.Collapsed;
+                }
             }
 
             if (goToWwiseStreamMenuItem is not null)

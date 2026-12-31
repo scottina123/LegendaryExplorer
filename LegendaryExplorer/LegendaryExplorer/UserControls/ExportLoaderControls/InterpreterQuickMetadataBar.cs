@@ -15,6 +15,7 @@ using LegendaryExplorerCore.Matinee;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls;
@@ -266,14 +267,17 @@ public partial class InterpreterExportLoader
                 {
                     KismetHelper.SynchronizeSequenceObjectMembership(exportEntry, oldParent, null);
                     MatineeHelper.RemoveFromParentInterpList(exportEntry, oldParent);
+                    StaticCollectionActor.SynchronizeCollectionMembership(exportEntry, oldParent, null);
                 }
             }
             else
             {
-                foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, exportEntry.Parent as ExportEntry))
+                ExportEntry newParent = exportEntry.Parent as ExportEntry;
+                foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, newParent))
                 {
                     MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
                     MatineeHelper.AddToParentInterpList(movedExport);
+                    StaticCollectionActor.SynchronizeCollectionMembership(movedExport, oldParent, newParent);
                 }
             }
         }

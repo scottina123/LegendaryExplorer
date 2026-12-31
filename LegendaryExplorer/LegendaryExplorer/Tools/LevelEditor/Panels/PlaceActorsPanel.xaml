@@ -95,11 +95,25 @@
                     <TextBlock Text="Light from the whole sky, above and below. Baked" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
             </Button>
-            <Button Command="{Binding CreatePointOfInterestCommand}" HorizontalContentAlignment="Stretch" Padding="8,5" Margin="8,1,8,8"
+            <Button Command="{Binding CreatePointOfInterestCommand}" HorizontalContentAlignment="Stretch" Padding="8,5" Margin="8,1,8,0"
                     ToolTip="Adds an SFXPointOfInterest in front of the camera (Mass Effect 3 only). It's written to the level now, not as an uncommitted change" AutomationProperties.Name="Create SFXPointOfInterest">
                 <StackPanel>
                     <TextBlock Text="SFXPointOfInterest" FontWeight="SemiBold"/>
                     <TextBlock Text="Something the player can look at or use (Mass Effect 3)" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Button>
+            <Button Command="{Binding CreateStaticMeshCollectionActorCommand}" HorizontalContentAlignment="Stretch" Padding="8,5" Margin="8,1,8,0"
+                    ToolTip="Adds a blank StaticMeshCollectionActor to the level. It's written to the level now, not as an uncommitted change" AutomationProperties.Name="Create StaticMeshCollectionActor">
+                <StackPanel>
+                    <TextBlock Text="StaticMeshCollectionActor" FontWeight="SemiBold"/>
+                    <TextBlock Text="A blank collection actor that holds StaticMeshComponents" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Button>
+            <Button Command="{Binding CreateStaticLightCollectionActorCommand}" HorizontalContentAlignment="Stretch" Padding="8,5" Margin="8,1,8,8"
+                    ToolTip="Adds a blank StaticLightCollectionActor to the level. It's written to the level now, not as an uncommitted change" AutomationProperties.Name="Create StaticLightCollectionActor">
+                <StackPanel>
+                    <TextBlock Text="StaticLightCollectionActor" FontWeight="SemiBold"/>
+                    <TextBlock Text="A blank collection actor that holds LightComponents" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
             </Button>
             </StackPanel>

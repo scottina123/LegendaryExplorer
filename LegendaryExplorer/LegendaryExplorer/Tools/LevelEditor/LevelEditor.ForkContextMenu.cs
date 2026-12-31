@@ -296,6 +296,8 @@ public partial class LevelEditor
 
         if (actorExport is null || !CanEditScene) return contextMenu;
 
+        AddCollectionComponentMenuItems(contextMenu, actor, canEdit);
+
         if (CanOpenLiveMaterialEditor(actor))
         {
             var liveMaterialEditorItem = new MenuItem { Header = "Open Live Material Editor..." };
@@ -969,9 +971,10 @@ public partial class LevelEditor
 
     #endregion
 
-    #region Sky Light and Point of Interest (the Place Actors tab's Other section)
+    #region Sky Light, Point of Interest, and Static Collection Actors (the Place Actors tab's Other section)
 
-    private ICommand createSkyLightCommand, createPointOfInterestCommand;
+    private ICommand createSkyLightCommand, createPointOfInterestCommand,
+        createStaticMeshCollectionActorCommand, createStaticLightCollectionActorCommand;
 
     /// <summary>Place Actors → Other → SkyLight: a SkyLight in front of the camera</summary>
     public ICommand CreateSkyLightCommand => createSkyLightCommand ??=
@@ -980,6 +983,170 @@ public partial class LevelEditor
     /// <summary>Place Actors → Other → SFXPointOfInterest: one in front of the camera (Mass Effect 3)</summary>
     public ICommand CreatePointOfInterestCommand => createPointOfInterestCommand ??=
         new GenericCommand(() => CreatePointOfInterest(InFrontOfCamera), () => CanEditScene && CreateTargetFile is { } file && file.Package.Game.IsGame3());
+
+    /// <summary>Place Actors → Other → StaticMeshCollectionActor: a blank static mesh collection actor</summary>
+    public ICommand CreateStaticMeshCollectionActorCommand => createStaticMeshCollectionActorCommand ??=
+        new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticMeshCollectionActor)), () => CanEditScene && CreateTargetFile is not null);
+
+    /// <summary>Place Actors → Other → StaticLightCollectionActor: a blank static light collection actor</summary>
+    public ICommand CreateStaticLightCollectionActorCommand => createStaticLightCollectionActorCommand ??=
+        new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticLightCollectionActor)), () => CanEditScene && CreateTargetFile is not null);
+
+    private void CreateBlankCollectionActor(string className)
+    {
+        CreateActorInPackage(className, file =>
+            StaticCollectionActor.CreateBlankCollectionActor(file.Package, className, file.LevelExport, addToLevelActors: false, cache: RenderContext.PackageCache));
+    }
+
+    private void AddCollectionComponentMenuItems(ContextMenu contextMenu, ActorProxy actor, bool canEdit)
+    {
+        ExportEntry collectionExport = actor.Export is { } export && StaticCollectionActor.IsStaticCollectionActor(export)
+            ? export
+            : actor.CollectionOwner is { } owner && StaticCollectionActor.IsStaticCollectionActor(owner)
+                ? owner
+                : null;
+        if (collectionExport is null || actor.OwningFile is not { } file)
+        {
+            return;
+        }
+
+        contextMenu.Items.Add(new Separator());
+        if (collectionExport.ClassName == nameof(StaticMeshCollectionActor))
+        {
+            var addPickedMeshItem = new MenuItem
+            {
+                Header = "Add StaticMeshComponent to Collection (Pick Mesh)...",
+                IsEnabled = canEdit,
+                ToolTip = "Pick a StaticMesh and generate a new StaticMeshComponent in this collection in front of the camera"
+            };
+            addPickedMeshItem.Click += (_, _) => AddStaticMeshComponentToCollection(collectionExport, file, pickMesh: true);
+            contextMenu.Items.Add(addPickedMeshItem);
+
+            var addBlankMeshItem = new MenuItem
+            {
+                Header = "Add Blank StaticMeshComponent to Collection",
+                IsEnabled = canEdit,
+                ToolTip = "Generate a new blank StaticMeshComponent in this collection in front of the camera"
+            };
+            addBlankMeshItem.Click += (_, _) => AddStaticMeshComponentToCollection(collectionExport, file, pickMesh: false);
+            contextMenu.Items.Add(addBlankMeshItem);
+        }
+        else if (collectionExport.ClassName == nameof(StaticLightCollectionActor))
+        {
+            var addLightSubmenu = new MenuItem
+            {
+                Header = "Add LightComponent to Collection",
+                IsEnabled = canEdit,
+                ToolTip = "Generate a new LightComponent in this StaticLightCollectionActor in front of the camera"
+            };
+            foreach (string lightClass in StaticCollectionActor.GetSupportedLightComponentClasses(collectionExport.Game))
+            {
+                string className = lightClass;
+                var lightItem = new MenuItem { Header = className, IsEnabled = canEdit };
+                lightItem.Click += (_, _) => AddLightComponentToCollection(collectionExport, file, className);
+                addLightSubmenu.Items.Add(lightItem);
+            }
+            if (addLightSubmenu.Items.Count > 0)
+            {
+                contextMenu.Items.Add(addLightSubmenu);
+            }
+        }
+    }
+
+    private bool ConfirmCollectionDirectPackageEdit(OpenLevelFile file, IReadOnlyCollection<ExportEntry> affectedCollections, string actionTitle)
+    {
+        bool hasDirtyCollectionMembers = file.Actors.Any(a =>
+            a.IsDirty && a.CollectionOwner is { } owner && affectedCollections.Contains(owner));
+        if (!hasDirtyCollectionMembers)
+        {
+            return true;
+        }
+
+        return MessageBox.Show(this,
+            $"This writes directly to {file.FileName} and reloads the affected collection, discarding uncommitted edits on its members. Continue?",
+            actionTitle, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    }
+
+    private async void AddStaticMeshComponentToCollection(ExportEntry collectionExport, OpenLevelFile file, bool pickMesh)
+    {
+        if (!CanMutateScene || file.IsReadOnly || !OpenFiles.Contains(file)) return;
+        if (!ConfirmCollectionDirectPackageEdit(file, [collectionExport], "Add StaticMeshComponent")) return;
+
+        (string FilePath, int UIndex)? pickedMesh = null;
+        if (pickMesh)
+        {
+            var picker = new StaticMeshPickerDialog(file.Package.Game, file.Package, this);
+            if (picker.ShowDialog() != true || picker.SelectedResult is null || !CanMutateScene) return;
+            pickedMesh = picker.SelectedResult.Value;
+        }
+
+        if (pickedMesh is not null)
+        {
+            SetBusy("Adding StaticMeshComponent to collection...");
+            await Task.Delay(1).ConfigureAwait(true);
+        }
+
+        try
+        {
+            IEntry meshEntry = null;
+            IReadOnlyList<string> relinkWarnings = null;
+            if (pickedMesh is { } selection)
+            {
+                AssetImportResult importResult = AssetImportHelper.GetOrImportAsset(selection, file.Package, "StaticMesh");
+                meshEntry = importResult.Entry;
+                relinkWarnings = importResult.RelinkWarnings;
+            }
+
+            ExportEntry component;
+            using (var scope = PackageEditScope.Begin(file.Package))
+            {
+                IEntry archetype = ActorCreation.TryResolveCollectionComponentArchetype(file.Package, "StaticMeshComponent", RenderContext.PackageCache);
+                Matrix4x4 transform = Matrix4x4.CreateTranslation(InFrontOfCamera);
+                component = StaticCollectionActor.CreateStaticMeshComponentInCollection(collectionExport, meshEntry, transform, archetype, RenderContext.PackageCache);
+                _pendingForkSelect = (file.Package, component.UIndex);
+                scope.Complete();
+            }
+
+            if (relinkWarnings is { Count: > 0 })
+            {
+                string warnings = string.Join("\n", relinkWarnings);
+                MessageBox.Show(this, $"Import completed with {relinkWarnings.Count} relink warning(s):\n{warnings}", "Import Warnings");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _pendingForkSelect = null;
+            MessageBox.Show(this, $"Failed to add StaticMeshComponent:\n{ex.Message}", "Add StaticMeshComponent");
+        }
+        finally
+        {
+            if (pickedMesh is not null)
+            {
+                EndBusy();
+            }
+        }
+    }
+
+    private void AddLightComponentToCollection(ExportEntry collectionExport, OpenLevelFile file, string lightComponentClassName)
+    {
+        if (!CanMutateScene || file.IsReadOnly || !OpenFiles.Contains(file)) return;
+        if (!ConfirmCollectionDirectPackageEdit(file, [collectionExport], $"Add {lightComponentClassName}")) return;
+
+        try
+        {
+            using var scope = PackageEditScope.Begin(file.Package);
+            IEntry archetype = ActorCreation.TryResolveCollectionComponentArchetype(file.Package, lightComponentClassName, RenderContext.PackageCache);
+            Matrix4x4 transform = Matrix4x4.CreateTranslation(InFrontOfCamera);
+            ExportEntry component = StaticCollectionActor.CreateLightComponentInCollection(collectionExport, lightComponentClassName, transform, archetype, RenderContext.PackageCache);
+            _pendingForkSelect = (file.Package, component.UIndex);
+            scope.Complete();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _pendingForkSelect = null;
+            MessageBox.Show(this, $"Failed to add {lightComponentClassName}:\n{ex.Message}", $"Add {lightComponentClassName}");
+        }
+    }
 
     private Vector3 InFrontOfCamera => RenderContext.Camera.EyePosition + RenderContext.Camera.CameraForward * 500;
 

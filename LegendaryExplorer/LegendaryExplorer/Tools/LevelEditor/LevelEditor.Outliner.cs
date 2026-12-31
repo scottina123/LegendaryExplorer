@@ -417,8 +417,30 @@ public partial class LevelEditor
         if (!wasSyncing) SyncOutlinerSelection();
     }
 
+    private const string OutlinerCollectionDragFormat = "LEX.LevelEditor.OutlinerCollectionComponents";
+    private Point? _outlinerDragStartPoint;
+    private ActorProxy _outlinerDragSourceActor;
+
+    private static bool IsShiftDraggableCollectionComponent(ActorProxy actor) =>
+        actor is { IsDraft: false, IsReadOnly: false, Export: { IsDefaultObject: false, IsArchetype: false, IsClass: false } export }
+        && (export.IsA("StaticMeshComponent") || export.IsA("LightComponent"));
+
     private void ActorRow_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (sender is ListBoxItem { DataContext: ActorProxy clickedActor }
+            && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)
+            && CanMutateScene
+            && IsShiftDraggableCollectionComponent(clickedActor))
+        {
+            _outlinerDragStartPoint = e.GetPosition(MeshExportsList);
+            _outlinerDragSourceActor = clickedActor;
+        }
+        else
+        {
+            _outlinerDragStartPoint = null;
+            _outlinerDragSourceActor = null;
+        }
+
         if (sender is ListBoxItem { IsSelected: true, DataContext: ActorProxy actor }
             && Keyboard.Modifiers == ModifierKeys.None
             && SelectionCount > MeshExportsList.SelectedItems.Count)
@@ -426,6 +448,148 @@ public partial class LevelEditor
             // Clicking the sole visible selected row won't fire SelectionChanged in WPF;
             // replace the selection explicitly so actors hidden by an active filter are dropped.
             SetSelection([actor], focus: false, syncOutliner: false);
+        }
+    }
+
+    private void MeshExportsList_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _outlinerDragStartPoint = null;
+            _outlinerDragSourceActor = null;
+            return;
+        }
+
+        if (_outlinerDragStartPoint is not { } startPoint
+            || _outlinerDragSourceActor is not { } sourceActor
+            || !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)
+            || !CanMutateScene)
+        {
+            return;
+        }
+
+        Point current = e.GetPosition(MeshExportsList);
+        if (Math.Abs(current.X - startPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(current.Y - startPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        _outlinerDragStartPoint = null;
+        _outlinerDragSourceActor = null;
+
+        List<ActorProxy> dragged = RenderContext.IsActorSelected(sourceActor)
+            ? RenderContext.SelectedActors.Where(IsShiftDraggableCollectionComponent).Distinct().ToList()
+            : [sourceActor];
+        if (dragged.Count == 0)
+        {
+            return;
+        }
+
+        DragDrop.DoDragDrop(MeshExportsList, new DataObject(OutlinerCollectionDragFormat, dragged), DragDropEffects.Move);
+    }
+
+    private ActorProxy GetOutlinerDropTargetActor(DependencyObject originalSource)
+    {
+        if (originalSource is null) return null;
+        return ItemsControl.ContainerFromElement(MeshExportsList, originalSource) is ListBoxItem { DataContext: ActorProxy actor }
+            ? actor
+            : null;
+    }
+
+    private static List<ActorProxy> GetDroppableCollectionComponents(IReadOnlyList<ActorProxy> dragged, ActorProxy targetActor)
+    {
+        if (dragged is null || dragged.Count == 0
+            || targetActor is not { IsDraft: false, IsReadOnly: false, Export: { } targetExport }
+            || !StaticCollectionActor.IsStaticCollectionActor(targetExport))
+        {
+            return [];
+        }
+
+        return dragged
+            .Where(a => IsShiftDraggableCollectionComponent(a)
+                        && ReferenceEquals(a.Export.FileRef, targetExport.FileRef)
+                        && !ReferenceEquals(a.Export.Parent, targetExport)
+                        && StaticCollectionActor.IsCompatibleComponent(targetExport, a.Export))
+            .ToList();
+    }
+
+    private void MeshExportsList_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(OutlinerCollectionDragFormat))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!CanMutateScene
+            || e.Data.GetData(OutlinerCollectionDragFormat) is not IReadOnlyList<ActorProxy> dragged
+            || GetOutlinerDropTargetActor(e.OriginalSource as DependencyObject) is not { } targetActor
+            || GetDroppableCollectionComponents(dragged, targetActor).Count == 0)
+        {
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+
+        e.Effects = DragDropEffects.Move;
+    }
+
+    private void MeshExportsList_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(OutlinerCollectionDragFormat))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!CanMutateScene
+            || e.Data.GetData(OutlinerCollectionDragFormat) is not IReadOnlyList<ActorProxy> dragged
+            || GetOutlinerDropTargetActor(e.OriginalSource as DependencyObject) is not { } targetActor
+            || targetActor.OwningFile is not { IsReadOnly: false } file
+            || !OpenFiles.Contains(file))
+        {
+            return;
+        }
+
+        List<ActorProxy> movable = GetDroppableCollectionComponents(dragged, targetActor);
+        if (movable.Count == 0)
+        {
+            return;
+        }
+
+        ExportEntry targetCollection = targetActor.Export;
+        var affectedCollections = new HashSet<ExportEntry> { targetCollection };
+        foreach (ActorProxy actor in movable)
+        {
+            if (actor.Export.Parent is ExportEntry oldParent && StaticCollectionActor.IsStaticCollectionActor(oldParent))
+            {
+                affectedCollections.Add(oldParent);
+            }
+        }
+
+        if (!ConfirmCollectionDirectPackageEdit(file, affectedCollections, "Move Component to Collection"))
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = PackageEditScope.Begin(file.Package);
+            foreach (ActorProxy actor in movable)
+            {
+                ExportEntry component = actor.Export;
+                ExportEntry oldParent = component.Parent as ExportEntry;
+                System.Numerics.Matrix4x4? liveTransform = actor is CollectionActorComponentProxy
+                    ? ActorUtils.ComposeLocalToWorld(actor.Location, actor.Rotation, actor.DrawScale * actor.DrawScale3D, actor.PrePivot)
+                    : null;
+                component.idxLink = targetCollection.UIndex;
+                StaticCollectionActor.SynchronizeCollectionMembership(component, oldParent, targetCollection, liveTransform);
+            }
+            scope.Complete();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ThemedMessageBox.Show(this, $"Failed to move component to {targetCollection.ObjectName.Instanced}:\n{ex.Message}", "Move Component to Collection");
         }
     }
 

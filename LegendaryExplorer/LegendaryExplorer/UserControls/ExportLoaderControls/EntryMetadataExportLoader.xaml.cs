@@ -20,6 +20,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using static LegendaryExplorerCore.Unreal.UnrealFlags;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
@@ -211,19 +212,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (exportEntry.idxLink < 0)
                         {
                             // Moving an export under an ImportEntry parent: detach from old export parent's
-                            // sequence/interp lists without letting MoveConnectedSequenceObjects overwrite idxLink to 0.
+                            // sequence/interp/collection lists without letting MoveConnectedSequenceObjects overwrite idxLink to 0.
                             if (oldParent != null)
                             {
                                 KismetHelper.SynchronizeSequenceObjectMembership(exportEntry, oldParent, null);
                                 MatineeHelper.RemoveFromParentInterpList(exportEntry, oldParent);
+                                StaticCollectionActor.SynchronizeCollectionMembership(exportEntry, oldParent, null);
                             }
                         }
                         else
                         {
-                            foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, exportEntry.Parent as ExportEntry))
+                            ExportEntry newParent = exportEntry.Parent as ExportEntry;
+                            foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, newParent))
                             {
                                 MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
                                 MatineeHelper.AddToParentInterpList(movedExport);
+                                StaticCollectionActor.SynchronizeCollectionMembership(movedExport, oldParent, newParent);
                             }
                         }
                     }

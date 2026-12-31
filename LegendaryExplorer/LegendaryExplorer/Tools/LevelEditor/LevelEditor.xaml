@@ -933,7 +933,11 @@
                              VirtualizingPanel.IsVirtualizingWhenGrouping="True" ScrollViewer.CanContentScroll="True"
                              IsVisibleChanged="MeshExportsList_IsVisibleChanged"
                              MouseDoubleClick="MeshExportsList_MouseDoubleClick"
-                             ContextMenuOpening="MeshExportsList_ContextMenuOpening">
+                             ContextMenuOpening="MeshExportsList_ContextMenuOpening"
+                             AllowDrop="True"
+                             PreviewMouseMove="MeshExportsList_PreviewMouseMove"
+                             DragOver="MeshExportsList_DragOver"
+                             Drop="MeshExportsList_Drop">
                         <ListBox.GroupStyle>
                             <GroupStyle HeaderTemplate="{StaticResource OutlinerCategoryHeader}">
                                 <GroupStyle.ContainerStyle>

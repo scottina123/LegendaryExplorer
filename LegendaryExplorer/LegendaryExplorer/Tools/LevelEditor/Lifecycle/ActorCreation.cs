@@ -230,6 +230,35 @@ public static class ActorCreation
             ? template
             : null;
 
+    /// <summary>
+    /// Resolves and imports the engine class-default component template archetype for a new collection component
+    /// (e.g. Engine.Default__StaticMeshActor.StaticMeshComponent0 or Engine.Default__PointLight.PointLightComponent0),
+    /// returning null when game files are unavailable or the import isn't permitted for <paramref name="package"/>.
+    /// </summary>
+    internal static IEntry TryResolveCollectionComponentArchetype(IMEPackage package, string componentClassName, PackageCache cache)
+    {
+        if (package is null || string.IsNullOrWhiteSpace(componentClassName))
+            return null;
+        string actorClassName = StaticCollectionActor.GetStandaloneActorClassForComponent(componentClassName);
+        if (actorClassName is null)
+            return null;
+        string componentProperty = componentClassName == "StaticMeshComponent" ? "StaticMeshComponent" : "LightComponent";
+        try
+        {
+            if (FindClass(package, actorClassName, cache) is not { } actorClass)
+                return null;
+            if (ComponentTemplate(actorClass, componentProperty, cache) is not { } template)
+                return null;
+            if (ImportRefusal(template, package) is not null)
+                return null;
+            return ImportOf(template, package);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Why nothing can be placed in <paramref name="file"/> now, or null</summary>
     public static string FileRefusal(OpenLevelFile file)
     {
