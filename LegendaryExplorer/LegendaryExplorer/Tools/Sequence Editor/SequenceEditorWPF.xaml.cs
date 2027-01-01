@@ -1797,6 +1797,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 InterpData_InterpreterWPF.UnloadExport();
                 InterpData_MetadataEditor.UnloadExport();
                 InterpDataTab.Visibility = Visibility.Collapsed;
+                ClearSceneGroupPanel();
+                _lastSceneGroupMetadataPcc = null;
             }
             catch (Exception ex) when (!App.IsDebug)
             {
@@ -2485,7 +2487,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             foreach (var refExport in referencedExports)
             {
-                CurrentObjects.Add(new SVar(refExport, graphEditor));
+                CurrentObjects.Add(refExport.IsA("SFXSceneGroup")
+                    ? new SSceneGroup(refExport, graphEditor)
+                    : new SVar(refExport, graphEditor));
             }
         }
 
@@ -2545,6 +2549,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (export.IsA("SequenceEvent"))
             {
                 obj = new SEvent(export, graphEditor);
+            }
+            else if (export.IsA("SFXSceneGroup"))
+            {
+                obj = new SSceneGroup(export, graphEditor);
             }
             else if (export.IsA("SequenceVariable"))
             {
@@ -3245,13 +3253,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 var vars = new List<SVar>();
                 foreach (var varLink in root.Varlinks)
                 {
-                    float dx = varLink.Node.GlobalFullBounds.X - SVar.RADIUS;
+                    float pinX = varLink.Node.GlobalFullBounds.X + varLink.Node.GlobalFullBounds.Width / 2f;
                     float dy = root.GlobalFullHeight + VAR_SPACING;
                     foreach (int uIndex in varLink.Links.Where(uIndex => !visitedNodes.Contains(uIndex)))
                     {
                         visitedNodes.Add(uIndex);
                         if (varNodeLookup.TryGetValue(uIndex, out SVar sVar))
                         {
+                            float dx = pinX - sVar.Width / 2f;
                             sVar.OffsetBy(dx, dy);
                             dy += sVar.GlobalFullHeight + VAR_SPACING;
                             vars.Add(sVar);
@@ -4361,6 +4370,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (updates.Any(update => update.Change != PackageChange.ExportData))
             {
                 InterpData_MetadataEditor.LoadPccData(Pcc);
+                SceneGroup_MetadataEditor?.LoadPccData(Pcc);
             }
 
             List<PackageUpdate> relevantUpdates = updates.Where(x => x.Change.Has(PackageChange.Export)).ToList();
@@ -4406,6 +4416,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     InterpData_InterpreterWPF.UnloadExport();
                     InterpData_MetadataEditor.UnloadExport();
                     InterpDataTab.Visibility = Visibility.Collapsed;
+                    ClearSceneGroupPanel();
                     customSaveData.Clear();
                 }
 
@@ -4437,6 +4448,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 RefreshToolboxItems();
             }
+
+            HandleSceneShopPackageUpdates(relevantUpdates);
         }
 
         // Explicit placements remain valid for this sequence session even when saved views are disabled.
@@ -5640,6 +5653,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (FindResource("nodeContextMenu") is ContextMenu contextMenu)
             {
+                ConfigureSceneShopNodeContextMenu(contextMenu, obj);
+
                 if (contextMenu.GetChild("addLinkEntryMenuItem") is MenuItem addLinkEntryMenuItem)
                 {
                     bool canAddInput = CanAddNamedLinkEntry(obj.Export, "InputLinks");
@@ -5912,19 +5927,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (contextMenu.GetChild("interpViewerMenuItem") is MenuItem interpViewerMenuItem)
                 {
-                    string className = obj.Export.ClassName;
-                    if (className == "InterpData"
-                        || (className == "SeqAct_Interp" && obj is SAction action && action.Varlinks.Any() &&
-                            action.Varlinks[0].Links.Any()
-                            && Pcc.IsUExport(action.Varlinks[0].Links[0]) &&
-                            Pcc.GetUExport(action.Varlinks[0].Links[0]).ClassName == "InterpData"))
-                    {
-                        interpViewerMenuItem.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        interpViewerMenuItem.Visibility = Visibility.Collapsed;
-                    }
+                    interpViewerMenuItem.Visibility = TryResolveInterpData(obj, out _)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
                 }
 
                 if (contextMenu.GetChild("cloneInterpDataMenuItem") is MenuItem cloneInterpDataMenuItem)
@@ -5942,19 +5947,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (contextMenu.GetChild("bulkEditInterpGroupsMenuItem") is MenuItem bulkEditInterpGroupsMenuItem)
                 {
-                    string className = obj.Export.ClassName;
-                    if (className == "InterpData"
-                        || (className == "SeqAct_Interp" && obj is SAction action && action.Varlinks.Any() &&
-                            action.Varlinks[0].Links.Any()
-                            && Pcc.IsUExport(action.Varlinks[0].Links[0]) &&
-                            Pcc.GetUExport(action.Varlinks[0].Links[0]).ClassName == "InterpData"))
-                    {
-                        bulkEditInterpGroupsMenuItem.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        bulkEditInterpGroupsMenuItem.Visibility = Visibility.Collapsed;
-                    }
+                    bulkEditInterpGroupsMenuItem.Visibility = TryResolveInterpData(obj, out _)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
                 }
 
                 if (contextMenu.GetChild("cameraPresetsMenuItem") is MenuItem cameraPresetsMenuItem)
@@ -6253,9 +6248,21 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         private bool TryResolveInterpData(SObj obj, out ExportEntry interpData)
         {
             interpData = null;
-            if (obj?.Export?.ClassName == "InterpData")
+            if (obj?.Export == null)
+            {
+                return false;
+            }
+
+            if (obj.Export.ClassName == "InterpData")
             {
                 interpData = obj.Export;
+                return true;
+            }
+
+            if ((obj.Export.IsA("SFXSceneGroup") || obj.Export.IsA("SFXSceneShopNode"))
+                && SceneShopHelper.TryGetParentInterpData(obj.Export, out ExportEntry sceneParentInterpData))
+            {
+                interpData = sceneParentInterpData;
                 return true;
             }
 
@@ -7216,11 +7223,32 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
 
                 //remove from sequence
+                bool alreadyTrashed = false;
                 if (SelectedSequence.IsA("SFXSceneShopGameData"))
                 {
                     if (sObj.Export.IsA("SFXSceneGroup") && SelectedSequence.Parent is ExportEntry parentInterpData)
                     {
-                        MatineeHelper.RemoveFromParentInterpList(sObj.Export, parentInterpData);
+                        List<ExportEntry> attached = SceneShopHelper.GetAttachedInterpGroups(parentInterpData, sObj.Export);
+                        bool removeAttached = false;
+                        if (attached.Count > 0)
+                        {
+                            MessageBoxResult choice = MessageBox.Show(this,
+                                $"'{SceneShopHelper.GetSceneGroupDisplayName(sObj.Export)}' has {attached.Count} attached InterpGroup{(attached.Count == 1 ? "" : "s")}.\n\n" +
+                                (trash
+                                    ? "Yes: Trash the Scene Group AND its attached InterpGroups.\nNo: Trash only the Scene Group and promote its InterpGroups to shared.\nCancel: Abort."
+                                    : "Yes: Remove the Scene Group AND its attached InterpGroups from InterpGroups.\nNo: Remove only the Scene Group and promote its InterpGroups to shared.\nCancel: Abort."),
+                                "Attached InterpGroups",
+                                MessageBoxButton.YesNoCancel,
+                                MessageBoxImage.Question);
+                            if (choice == MessageBoxResult.Cancel)
+                            {
+                                return;
+                            }
+                            removeAttached = choice == MessageBoxResult.Yes;
+                        }
+
+                        SceneShopHelper.RemoveSceneGroup(parentInterpData, sObj.Export, removeAttached, trash);
+                        alreadyTrashed = trash;
                     }
                     else
                     {
@@ -7264,7 +7292,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
 
-                if (trash)
+                if (trash && !alreadyTrashed)
                 {
                     //Trash
                     EntryPruner.TrashEntryAndDescendants(sObj.Export);
@@ -7372,6 +7400,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
 
                     CurrentObjects_ListBox.SelectedItem = obj;
+                    CaptureSceneGroupRightClickHit(obj, e);
                     OpenNodeContextMenu(obj);
                 }
                 else if (e.Shift || e.Control)
@@ -7402,7 +7431,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     if (!e.Shift && !e.Control)
                     {
-                        if (SelectedObjects.Count == 1 && obj.IsSelected) return;
+                        if (SelectedObjects.Count == 1 && obj.IsSelected)
+                        {
+                            TryHandleSceneGroupGraphClick(obj, e, isDoubleClick: false);
+                            return;
+                        }
                         panToSelection = false;
                         if (SelectedObjects.Count > 1)
                         {
@@ -7411,6 +7444,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         }
 
                         CurrentObjects_ListBox.SelectedItem = obj;
+                        TryHandleSceneGroupGraphClick(obj, e, isDoubleClick: false);
                     }
                 }
             }
@@ -7433,6 +7467,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 e.Handled = true;
                 PickSeqVarObjectReference(objectVar.Export);
+            }
+            else if (obj is SSceneGroup || obj.Export.IsA("SFXSceneShopNodeScene"))
+            {
+                TryHandleSceneGroupGraphClick(obj, e, isDoubleClick: true);
             }
         }
 
@@ -7634,12 +7672,17 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             readOnlyPreviewObjectDoubleClicked = null;
             ResetTreeView();
             ClearInterpDataTree();
+            ClearSceneGroupPanel();
             _interpDataContextExport = null;
+            _sceneGroupContextClickedInterpGroup = null;
             lastMetadataLoadedPcc = null;
+            _lastSceneGroupMetadataPcc = null;
             graphEditor.Dispose();
             Properties_InterpreterWPF.Dispose();
             InterpData_InterpreterWPF.Dispose();
             InterpData_MetadataEditor.Dispose();
+            SceneGroup_InterpreterWPF?.Dispose();
+            SceneGroup_MetadataEditor?.Dispose();
             GraphHost.Child = null; //This seems to be required to clear OnChildGotFocus handler from WinFormsHost
             GraphHost.Dispose();
             DataContext = null;
@@ -7915,11 +7958,17 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     if (obj is SVar && obj.Export.IsA("SFXSceneGroup"))
                     {
-                        // SFXSceneGroup is a sibling of SFXSceneShopGameData, not a child node
-                        var clonedExport = EntryCloner.CloneTree(obj.Export);
-                        TryAddSceneShopGroupToParentInterpData(clonedExport);
+                        // Deep-clone SFXSceneGroup along with its attached InterpGroups in parent InterpData
+                        string suggested = SceneShopHelper.SuggestClonedName(SceneShopHelper.GetSceneGroupDisplayName(obj.Export));
+                        SceneGroupCloneResult cloneResult = SceneShopHelper.CloneSceneGroup(obj.Export, suggested, cloneAttachedInterpGroups: true);
+                        ExportEntry clonedExport = cloneResult?.ClonedSceneGroup;
+                        if (clonedExport == null)
+                        {
+                            clonedExport = EntryCloner.CloneTree(obj.Export);
+                            TryAddSceneShopGroupToParentInterpData(clonedExport);
+                        }
                         customSaveData[clonedExport.UIndex] =
-                            new PointF(graphEditor.Camera.ViewCenterX, graphEditor.Camera.ViewCenterY);
+                            new PointF(obj.OffsetX + obj.Width + 24f, obj.OffsetY);
                     }
                     else
                     {
@@ -7951,11 +8000,17 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     if (obj is SVar && obj.Export.IsA("SFXSceneGroup"))
                     {
-                        // SFXSceneGroup is a sibling of SFXSceneShopGameData, not a child node
-                        var clonedExport = EntryCloner.CloneTree(obj.Export);
-                        TryAddSceneShopGroupToParentInterpData(clonedExport);
+                        // Deep-clone SFXSceneGroup along with its attached InterpGroups in parent InterpData
+                        string suggested = SceneShopHelper.SuggestClonedName(SceneShopHelper.GetSceneGroupDisplayName(obj.Export));
+                        SceneGroupCloneResult cloneResult = SceneShopHelper.CloneSceneGroup(obj.Export, suggested, cloneAttachedInterpGroups: true);
+                        ExportEntry clonedExport = cloneResult?.ClonedSceneGroup;
+                        if (clonedExport == null)
+                        {
+                            clonedExport = EntryCloner.CloneTree(obj.Export);
+                            TryAddSceneShopGroupToParentInterpData(clonedExport);
+                        }
                         customSaveData[clonedExport.UIndex] =
-                            new PointF(graphEditor.Camera.ViewCenterX, graphEditor.Camera.ViewCenterY);
+                            new PointF(obj.OffsetX + obj.Width + 24f, obj.OffsetY);
                     }
                     else
                     {
@@ -8044,6 +8099,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 breakAllLinksMenuItem.Tag = null;
             }
+            _sceneGroupContextClickedInterpGroup = null;
             graphEditor.AllowDragging();
             if (AllowWindowRefocus)
             {
@@ -8095,6 +8151,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         BottomTabControl.SelectedIndex = 0;
                     }
                 }
+
+                UpdateSceneGroupPanelForSelection(SelectedObjects[0]);
             }
             else if (suppressInterpreterUnloadDepth == 0)
             {
@@ -8111,6 +8169,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     BottomTabControl.SelectedIndex = 0;
                 }
+
+                ClearSceneGroupPanel();
             }
 
             if (SelectedObjects.Any())
@@ -8396,24 +8456,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (CurrentObjects_ListBox.SelectedItem is SObj obj)
             {
-                int uIndex;
-                ExportEntry exportEntry = obj.Export;
-                if (exportEntry.IsA("InterpData"))
-                {
-                    uIndex = exportEntry.UIndex;
-                }
-                else if (obj is SAction sAction && sAction.Varlinks.Any() && sAction.Varlinks[0].Links.Any()
-                         && Pcc.TryGetUExport(sAction.Varlinks[0].Links[0], out ExportEntry linkedInterp)
-                         && linkedInterp.IsA("InterpData"))
-                {
-                    uIndex = linkedInterp.UIndex;
-                }
-                else
+                if (!TryResolveInterpData(obj, out ExportEntry resolvedInterpData))
                 {
                     MessageBox.Show(this, "No InterpData to open!", "Sorry!", MessageBoxButton.OK,
                         MessageBoxImage.Error);
                     return;
                 }
+
+                int uIndex = resolvedInterpData.UIndex;
 
                 AllowWindowRefocus =
                     false; //prevents flicker effect when windows try to focus and then package editor activates
@@ -8430,26 +8480,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void BulkEditInterpGroups_Clicked(object sender, RoutedEventArgs e)
         {
-            if (CurrentObjects_ListBox.SelectedItem is SObj obj)
+            if (CurrentObjects_ListBox.SelectedItem is SObj obj && TryResolveInterpData(obj, out ExportEntry interpData))
             {
-                ExportEntry exportEntry = obj.Export;
-                ExportEntry interpData = null;
-                if (exportEntry.IsA("InterpData"))
-                {
-                    interpData = exportEntry;
-                }
-                else if (obj is SAction sAction && sAction.Varlinks.Any() && sAction.Varlinks[0].Links.Any()
-                         && Pcc.IsUExport(sAction.Varlinks[0].Links[0])
-                         && Pcc.GetUExport(sAction.Varlinks[0].Links[0]).ClassName == "InterpData")
-                {
-                    interpData = Pcc.GetUExport(sAction.Varlinks[0].Links[0]);
-                }
-
-                if (interpData != null)
-                {
-                    var dialog = new BulkInterpEditorDialog(this, interpData);
-                    dialog.ShowDialog();
-                }
+                var dialog = new BulkInterpEditorDialog(this, interpData);
+                dialog.ShowDialog();
             }
         }
 
@@ -9553,16 +9587,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         /// </summary>
         private ExportEntry GetInterpDataForSelectedObject(SObj obj)
         {
-            if (obj?.Export == null) return null;
-            if (obj.Export.ClassName == "InterpData") return obj.Export;
-            if (obj.Export.ClassName == "SeqAct_Interp" && obj is SAction action
-                && action.Varlinks.Any() && action.Varlinks[0].Links.Any()
-                && Pcc.IsUExport(action.Varlinks[0].Links[0]))
-            {
-                var linked = Pcc.GetUExport(action.Varlinks[0].Links[0]);
-                if (linked.ClassName == "InterpData") return linked;
-            }
-            return null;
+            return TryResolveInterpData(obj, out ExportEntry interpData) ? interpData : null;
         }
 
         private IMEPackage lastMetadataLoadedPcc;

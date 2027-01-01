@@ -187,7 +187,26 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public int UIndex => export.UIndex;
         public bool IsSubSequence => export.ClassName is "Sequence" or "PrefabSequence";
         public bool IsSequenceReference => export.ObjectName.Name.StartsWith("SequenceReference", StringComparison.OrdinalIgnoreCase);
-        public string ConversationLabel => SequenceLabelService.GetUnifiedSubtitle(export);
+        public string ConversationLabel
+        {
+            get
+            {
+                if (export.IsA("SFXSceneGroup"))
+                {
+                    return SceneShopHelper.FormatSceneGroupSubtitle(export);
+                }
+
+                if (export.IsA("SFXSceneShopNodeScene"))
+                {
+                    ExportEntry linkedScene = SceneShopHelper.GetLinkedSceneGroup(export);
+                    return linkedScene != null
+                        ? $"Scene: {SceneShopHelper.FormatSceneGroupSubtitle(linkedScene)}"
+                        : "Scene: (Unlinked)";
+                }
+
+                return SequenceLabelService.GetUnifiedSubtitle(export);
+            }
+        }
         public virtual bool IsSelected { get; set; }
 
         protected Pen OutlinePen;
@@ -668,6 +687,15 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     AppendParsedLine(plotPath);
                 }
 
+                if (export.IsA("SFXSceneShopNodeScene"))
+                {
+                    ExportEntry linkedScene = SceneShopHelper.GetLinkedSceneGroup(export);
+                    if (linkedScene != null)
+                    {
+                        AppendParsedLine(SceneShopHelper.FormatSceneGroupSubtitle(linkedScene, includeAttachedCount: false));
+                    }
+                }
+
                 if (properties.GetProp<NameProperty>("m_nmKismetBoolVarName") is { Value.Name: not "None" } kisVarName)
                 {
                     AppendParsedLine(kisVarName.Value.Instanced);
@@ -733,28 +761,49 @@ namespace LegendaryExplorer.Tools.SequenceObjects
     }
 
     [DebuggerDisplay("SVar | #{UIndex}: {export.ObjectName.Instanced}")]
-    public sealed class SVar : SObj
+    public class SVar : SObj
     {
         public const float RADIUS = 30;
 
         public readonly List<VarEdge> Connections = new();
         public override IEnumerable<SeqEdEdge> Edges => Connections;
-        internal VarTypes Type { get; }
-        private readonly SText val;
-        private readonly PPath shape;
-        private readonly PPath connectionHandle;
-        private readonly VariableConnectionDragHandler variableConnectionDragHandler;
+        internal VarTypes Type { get; private protected set; }
+        protected SText val;
+        protected PPath shape;
+        protected PPath connectionHandle;
+        protected VariableConnectionDragHandler variableConnectionDragHandler;
         internal PPath ConnectionHandle => connectionHandle;
         public string Value
         {
-            get => val.Text;
-            set => val.Text = value;
+            get => val?.Text;
+            set
+            {
+                if (val != null)
+                {
+                    val.Text = value;
+                }
+            }
+        }
+
+        protected SVar(ExportEntry entry, SequenceGraphEditor grapheditor, bool deferVisualBuild)
+            : base(entry, grapheditor)
+        {
+            variableConnectionDragHandler = new VariableConnectionDragHandler(grapheditor, this);
+            if (!deferVisualBuild)
+            {
+                BuildDefaultVisual();
+            }
         }
 
         public SVar(ExportEntry entry, SequenceGraphEditor grapheditor)
             : base(entry, grapheditor)
         {
             variableConnectionDragHandler = new VariableConnectionDragHandler(grapheditor, this);
+            BuildDefaultVisual();
+        }
+
+        private void BuildDefaultVisual()
+        {
             PropertyCollection properties = initialProperties ?? export.GetProperties();
             initialProperties = null;
             string s = export.ObjectName;
@@ -810,7 +859,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             MouseLeave += OnMouseLeave;
         }
 
-        private sealed class VariableConnectionDragHandler : PDragEventHandler
+        protected sealed class VariableConnectionDragHandler : PDragEventHandler
         {
             private readonly SequenceGraphEditor graphEditor;
             private readonly SVar variable;
@@ -1101,7 +1150,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             return dx * dx + dy * dy <= RADIUS * RADIUS;
         }
 
-        private void OnMouseEnter(object sender, PInputEventArgs e)
+        protected void OnMouseEnter(object sender, PInputEventArgs e)
         {
             if (draggingVarlink)
             {
@@ -1110,7 +1159,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
-        private void ConnectionHandle_MouseEnter(object sender, PInputEventArgs e)
+        protected void ConnectionHandle_MouseEnter(object sender, PInputEventArgs e)
         {
             if (draggingVarlink)
             {
@@ -1119,7 +1168,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
-        private void OnMouseLeave(object sender, PInputEventArgs e)
+        protected void OnMouseLeave(object sender, PInputEventArgs e)
         {
             if (draggingVarlink)
             {
@@ -1137,7 +1186,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 AddChild(CreateBreakLinkButton(
                     new BreakConnectionRequest(this, SequenceConnectionKind.VariableIncoming, -1, "Variable"),
-                    RADIUS + 5 + BreakLinkButtonSpacing,
+                    Width / 2f + 5 + BreakLinkButtonSpacing,
                     -BreakLinkButtonSize / 2f));
             }
             base.Layout(x, y);
@@ -1147,12 +1196,236 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             MouseEnter -= OnMouseEnter;
             MouseLeave -= OnMouseLeave;
-            if (variableConnectionDragHandler != null)
+            if (variableConnectionDragHandler != null && connectionHandle != null)
             {
                 connectionHandle.RemoveInputEventListener(variableConnectionDragHandler);
                 connectionHandle.MouseEnter -= ConnectionHandle_MouseEnter;
             }
             base.Dispose();
+        }
+    }
+
+    [DebuggerDisplay("SSceneGroup | #{UIndex}: {export.ObjectName.Instanced}")]
+    public sealed class SSceneGroup : SVar
+    {
+        public const int MaxVisibleInterpGroups = 6;
+        private const float MinCardWidth = 175f;
+        private const float MaxCardWidth = 310f;
+        private const float HorizontalPadding = 8f;
+        private const float RowVerticalPadding = 2f;
+        private const float SwatchSize = 7f;
+        private const float SwatchGap = 5f;
+
+        private readonly List<ExportEntry> attachedInterpGroups;
+        private readonly List<(RectangleF Bounds, ExportEntry InterpGroup)> interpGroupRows = [];
+        private readonly PPath titleBox;
+
+        public IReadOnlyList<ExportEntry> AttachedInterpGroups => attachedInterpGroups;
+
+        public SSceneGroup(ExportEntry entry, SequenceGraphEditor grapheditor)
+            : base(entry, grapheditor, deferVisualBuild: true)
+        {
+            PropertyCollection properties = initialProperties ?? entry.GetProperties();
+            initialProperties = null;
+
+            Type = VarTypes.Object;
+            Color typeColor = GetColor(Type);
+            OutlinePen = GetCachedPen(typeColor);
+
+            attachedInterpGroups = SceneShopHelper.GetAttachedInterpGroups(entry);
+            string groupName = SceneShopHelper.GetGroupName(entry);
+            string titleText = !string.IsNullOrEmpty(groupName)
+                ? $"#{UIndex} : {groupName}"
+                : $"#{UIndex} : {entry.ObjectName.Instanced}";
+
+            var subheaderParts = new List<string>();
+            if (!string.IsNullOrEmpty(groupName))
+            {
+                subheaderParts.Add(entry.ObjectName.Instanced);
+            }
+            float? duration = SceneShopHelper.GetSceneGroupDuration(entry);
+            if (duration.HasValue)
+            {
+                subheaderParts.Add($"{duration.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}s");
+            }
+            float? playRate = SceneShopHelper.GetSceneGroupPlayRate(entry);
+            if (playRate.HasValue)
+            {
+                subheaderParts.Add($"x{playRate.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}");
+            }
+            subheaderParts.Add(attachedInterpGroups.Count == 1 ? "1 group" : $"{attachedInterpGroups.Count} groups");
+            string subheaderText = string.Join(" · ", subheaderParts);
+
+            val = new SText(titleText.Truncate(44, true), TitleColor, false)
+            {
+                Pickable = false
+            };
+
+            Color subColor = BoxTextColor;
+            var subheaderNode = new SText(subheaderText.Truncate(48, true), subColor, false)
+            {
+                Pickable = false
+            };
+
+            int visibleCount = Math.Min(attachedInterpGroups.Count, MaxVisibleInterpGroups);
+            var rowNodes = new List<(SText TextNode, Color SwatchColor, ExportEntry Group)>(visibleCount);
+            float maxContentWidth = Math.Max(val.Width + InfoButtonSize + HorizontalPadding * 2 + 6,
+                subheaderNode.Width + HorizontalPadding * 2);
+
+            for (int i = 0; i < visibleCount; i++)
+            {
+                ExportEntry group = attachedInterpGroups[i];
+                string gName = SceneShopHelper.GetInterpGroupDisplayName(group);
+                string trackSummary = SceneShopHelper.GetInterpGroupTrackSummary(group);
+                string rowLabel = $"#{group.UIndex} {gName} [{trackSummary}]".Truncate(46, true);
+                var rowText = new SText(rowLabel, BoxTextColor, false)
+                {
+                    Pickable = false
+                };
+                Color swatchColor = ResolveGroupColor(group);
+                rowNodes.Add((rowText, swatchColor, group));
+                maxContentWidth = Math.Max(maxContentWidth, HorizontalPadding * 2 + SwatchSize + SwatchGap + rowText.Width);
+            }
+
+            SText footerNode = null;
+            if (attachedInterpGroups.Count == 0)
+            {
+                footerNode = new SText("(No attached InterpGroups)", BoxTextColor, false)
+                {
+                    Pickable = false
+                };
+                maxContentWidth = Math.Max(maxContentWidth, footerNode.Width + HorizontalPadding * 2);
+            }
+            else if (attachedInterpGroups.Count > MaxVisibleInterpGroups)
+            {
+                int remaining = attachedInterpGroups.Count - MaxVisibleInterpGroups;
+                footerNode = new SText($"+{remaining} more InterpGroup{(remaining == 1 ? "" : "s")}...", TitleColor, false)
+                {
+                    Pickable = false
+                };
+                maxContentWidth = Math.Max(maxContentWidth, footerNode.Width + HorizontalPadding * 2);
+            }
+
+            float cardWidth = Math.Clamp(maxContentWidth, MinCardWidth, MaxCardWidth);
+            float headerHeight = Math.Max(InfoButtonSize + 6, val.Height + 6) + subheaderNode.Height + 4;
+
+            float y = headerHeight + 5;
+            foreach (var (textNode, _, group) in rowNodes)
+            {
+                float rowHeight = Math.Max(textNode.Height, SwatchSize + 2) + RowVerticalPadding;
+                interpGroupRows.Add((new RectangleF(2, y - 1, cardWidth - 4, rowHeight), group));
+                y += rowHeight;
+            }
+
+            if (footerNode != null)
+            {
+                y += footerNode.Height + 4;
+            }
+
+            float cardHeight = Math.Max(headerHeight + 22, y + 4);
+
+            shape = PPath.CreateRectangle(0, 0, cardWidth, cardHeight);
+            shape.Pen = OutlinePen;
+            shape.Brush = NodeBrush;
+            shape.Pickable = false;
+            AddChild(shape);
+
+            titleBox = PPath.CreateRectangle(0, 0, cardWidth, headerHeight);
+            titleBox.Pen = OutlinePen;
+            titleBox.Brush = TitleBoxBrush;
+            titleBox.Pickable = false;
+            AddChild(titleBox);
+
+            // Optional GroupColor accent bar along the left edge of the header
+            Color sceneAccent = ResolveGroupColor(entry, fallback: typeColor);
+            var accentStrip = PPath.CreateRectangle(1, 1, 3, headerHeight - 2);
+            accentStrip.Pen = null;
+            accentStrip.Brush = GetCachedBrush(sceneAccent);
+            accentStrip.Pickable = false;
+            AddChild(accentStrip);
+
+            AddChild(CreateInfoButton(6, 4));
+            val.SetBounds(6 + InfoButtonSize + 4, 3, cardWidth - (6 + InfoButtonSize + 10), val.Height);
+            AddChild(val);
+
+            subheaderNode.SetBounds(HorizontalPadding, Math.Max(InfoButtonSize + 5, val.Height + 5), cardWidth - HorizontalPadding * 2, subheaderNode.Height);
+            AddChild(subheaderNode);
+
+            float rowY = headerHeight + 5;
+            foreach (var (textNode, swatchColor, _) in rowNodes)
+            {
+                float rowHeight = Math.Max(textNode.Height, SwatchSize + 2) + RowVerticalPadding;
+                var swatch = PPath.CreateEllipse(HorizontalPadding, rowY + (textNode.Height - SwatchSize) / 2f, SwatchSize, SwatchSize);
+                swatch.Pen = null;
+                swatch.Brush = GetCachedBrush(swatchColor);
+                swatch.Pickable = false;
+                AddChild(swatch);
+
+                textNode.SetBounds(HorizontalPadding + SwatchSize + SwatchGap, rowY, cardWidth - (HorizontalPadding * 2 + SwatchSize + SwatchGap), textNode.Height);
+                AddChild(textNode);
+                rowY += rowHeight;
+            }
+
+            if (footerNode != null)
+            {
+                footerNode.SetBounds(HorizontalPadding, rowY + 1, cardWidth - HorizontalPadding * 2, footerNode.Height);
+                AddChild(footerNode);
+            }
+
+            SetBounds(0, 0, cardWidth, cardHeight);
+
+            connectionHandle = PPath.CreateRectangle(cardWidth / 2f - 5, -5, 10, 10, OutlinePen);
+            connectionHandle.Brush = GetCachedBrush(typeColor);
+            connectionHandle.Tag = SequenceGraphEditor.NonDraggableNodeTag;
+            connectionHandle.AddInputEventListener(variableConnectionDragHandler);
+            connectionHandle.MouseEnter += ConnectionHandle_MouseEnter;
+            AddChild(connectionHandle);
+
+            MouseEnter += OnMouseEnter;
+            MouseLeave += OnMouseLeave;
+        }
+
+        public override bool IsSelected
+        {
+            get => base.IsSelected;
+            set
+            {
+                base.IsSelected = value;
+                if (titleBox != null)
+                {
+                    titleBox.Pen = value ? SelectedPen : OutlinePen;
+                }
+            }
+        }
+
+        public override bool Intersects(RectangleF bounds) => Bounds.IntersectsWith(bounds);
+
+        public ExportEntry HitTestInterpGroup(PointF localPoint)
+        {
+            foreach (var (rowBounds, group) in interpGroupRows)
+            {
+                if (rowBounds.Contains(localPoint))
+                {
+                    return group;
+                }
+            }
+
+            return null;
+        }
+
+        private static Color ResolveGroupColor(ExportEntry group, Color? fallback = null)
+        {
+            Color defaultColor = fallback ?? Color.FromArgb(222, 123, 26);
+            if (group?.GetProperty<StructProperty>(SceneShopHelper.GroupColorPropertyName) is { } colorStruct)
+            {
+                Color color = CommonStructs.GetColor(colorStruct);
+                if (color.A > 0 && (color.R > 25 || color.G > 25 || color.B > 25))
+                {
+                    return Color.FromArgb(255, color.R, color.G, color.B);
+                }
+            }
+
+            return defaultColor;
         }
     }
 

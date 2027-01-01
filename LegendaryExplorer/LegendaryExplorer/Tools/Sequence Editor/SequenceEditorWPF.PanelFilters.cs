@@ -149,9 +149,23 @@ public sealed class SequencePanelFilterVisibilityConverter : IMultiValueConverte
 {
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        return values.Length == 3 && values[1] is int uIndex
-            && SequencePanelFilter.Matches(values[0] as string, uIndex, values[2] as string)
-                ? Visibility.Visible : Visibility.Collapsed;
+        if (values.Length < 3 || values[1] is not int uIndex)
+        {
+            return Visibility.Collapsed;
+        }
+
+        var filter = SequencePanelFilter.Parse(values[2] as string);
+        if (filter.Matches(values[0] as string, uIndex))
+        {
+            return Visibility.Visible;
+        }
+
+        if (values.Length >= 4 && filter.Matches(values[3] as string, uIndex))
+        {
+            return Visibility.Visible;
+        }
+
+        return Visibility.Collapsed;
     }
 
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)

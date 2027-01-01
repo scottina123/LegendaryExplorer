@@ -137,7 +137,38 @@
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Click="InterpDataTree_OpenInPackageEditor_Click" />
             <MenuItem Header="Copy UIndex" Click="InterpDataTree_CopyUIndex_Click" />
         </ContextMenu>
+        <ContextMenu x:Key="sceneGroupTreeContextMenu" Opened="SceneGroupTreeContextMenu_Opened" Closed="SceneGroupTreeContextMenu_Closed">
+            <MenuItem Header="Clone &amp; Replace (In-Place)..." Tag="GroupAction" Click="SceneGroup_CloneAndReplaceGroup_Click"
+                      ToolTip="Deep-clone this InterpGroup and its tracks and replace it in this Scene Group" />
+            <MenuItem Header="Replace with Clone of Another InterpGroup..." Tag="GroupAction" Click="SceneGroup_ReplaceGroupFromOther_Click"
+                      ToolTip="Pick any InterpGroup from this InterpData to deep-clone into this slot" />
+            <MenuItem Header="Duplicate InterpGroup in Scene" Tag="GroupAction" Click="SceneGroup_DuplicateGroup_Click"
+                      ToolTip="Deep-clone this InterpGroup right after it in this Scene Group" />
+            <MenuItem Header="Add InterpTrack to Group..." Tag="GroupAction" Click="SceneGroup_AddTrack_Click" />
+            <Separator Tag="GroupAction" />
+            <MenuItem Header="Move Up" Tag="GroupAction" Click="SceneGroup_MoveGroupUp_Click" />
+            <MenuItem Header="Move Down" Tag="GroupAction" Click="SceneGroup_MoveGroupDown_Click" />
+            <MenuItem Header="Move to Another Scene Group..." Tag="GroupAction" Click="SceneGroup_MoveGroupToScene_Click" />
+            <Separator Tag="GroupAction" />
+            <MenuItem Header="Remove from Scene Group" Tag="GroupAction" Click="SceneGroup_RemoveGroup_Click" />
+            <MenuItem Header="Trash InterpGroup and Tracks" Tag="GroupAction" Click="SceneGroup_TrashGroup_Click" />
+            <MenuItem Header="Shift InterpTrackMove..." Tag="MoveTrackAction" Click="SceneGroup_ShiftTrackMove_Click" />
+            <MenuItem Header="Clone Track" Tag="TrackAction" Click="SceneGroup_CloneTrack_Click" />
+            <MenuItem Header="Trash Track" Tag="TrackAction" Click="SceneGroup_TrashTrack_Click" />
+            <Separator Tag="AnyItemAction" />
+            <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Tag="AnyItemAction" Click="SceneGroup_OpenItemInPackageEditor_Click" />
+            <MenuItem Header="Copy UIndex" Tag="AnyItemAction" Click="SceneGroup_CopyItemUIndex_Click" />
+        </ContextMenu>
         <ContextMenu x:Key="nodeContextMenu" Closed="ContextMenu_Closed">
+            <MenuItem Header="InterpGroup" Name="sceneClickedInterpGroupMenuItem" Visibility="Collapsed" />
+            <MenuItem Header="Change Linked Scene Group..." Name="sceneChangeLinkedSceneMenuItem" Click="SceneChangeLinkedScene_Clicked" Visibility="Collapsed"
+                      ToolTip="Pick a different SFXSceneGroup in this InterpData for m_pLinkedScene" />
+            <MenuItem Header="Clone &amp; Replace Scene Group..." Name="sceneCloneAndReplaceMenuItem" Click="SceneCloneAndReplace_Clicked" Visibility="Collapsed"
+                      ToolTip="Deep-clone this SFXSceneGroup and all of its attached InterpGroups and repoint linking scene node(s)" />
+            <MenuItem Header="Jump to Linked Scene Group" Name="sceneJumpToLinkedSceneMenuItem" Click="SceneJumpToLinkedScene_Clicked" Visibility="Collapsed" />
+            <MenuItem Header="Inspect Attached InterpGroups" Name="sceneInspectAttachedGroupsMenuItem" Click="SceneInspectAttachedGroups_Clicked" Visibility="Collapsed" />
+            <MenuItem Header="Add Attached InterpGroup..." Name="sceneAddInterpGroupMenuItem" Click="SceneAddInterpGroup_Clicked" Visibility="Collapsed" />
+            <Separator Name="sceneShopContextSeparator" Visibility="Collapsed" />
             <MenuItem Header="Goto sequence" Name="sequenceRefGotoMenuItem" Click="GotoSequenceReference_Clicked" />
             <MenuItem Header="Find matching remote event..." Name="findMatchingRemoteEventMenuItem" Click="FindMatchingRemoteEvent_Clicked" Visibility="Collapsed" />
             <MenuItem Header="Extract sequence (EXPERIMENTAL)" Name="extractSequenceMenuItem" Click="ExtractSequence_Clicked" Visibility="{x:Static global:App.IsDebugVisibility}" />
@@ -551,6 +582,7 @@
                                             <Binding Path="Export.ObjectName.Instanced"/>
                                             <Binding Path="Export.UIndex"/>
                                             <Binding Path="DataContext.CurrentObjectsFilterText" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
+                                            <Binding Path="ConversationLabel"/>
                                         </MultiBinding>
                                     </Setter.Value>
                                 </Setter>
@@ -768,6 +800,169 @@
                         <TabItem Header="Properties">
                             <exportLoaderControls:InterpreterExportLoader x:Name="Properties_InterpreterWPF" HideHexBox="True"
                                                                           FilterLinkedOpSelectionToCurrentSequenceByDefault="True" />
+                        </TabItem>
+                        <TabItem x:Name="SceneGroupTab" Header="{Binding SceneGroupTabHeader}" Visibility="Collapsed">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Top"
+                                        Padding="8,5"
+                                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="0,0,0,1">
+                                    <DockPanel LastChildFill="True">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="Change Scene..."
+                                                    Padding="8,2"
+                                                    Margin="4,0,0,0"
+                                                    Visibility="{Binding IsActiveSceneShopNodeScene, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                    Click="SceneChangeLinkedScene_Clicked"
+                                                    ToolTip="Assign a different SFXSceneGroup from this InterpData to this scene node" />
+                                            <Button Content="Clone &amp; Replace Scene..."
+                                                    Padding="8,2"
+                                                    Margin="4,0,0,0"
+                                                    IsEnabled="{Binding HasActiveSceneGroup}"
+                                                    Click="SceneCloneAndReplace_Clicked"
+                                                    ToolTip="Deep-clone this SFXSceneGroup and all of its attached InterpGroups and update linking scene node(s)" />
+                                            <Button Content="Rename"
+                                                    Padding="8,2"
+                                                    Margin="4,0,0,0"
+                                                    IsEnabled="{Binding HasActiveSceneGroup}"
+                                                    Click="SceneGroup_Rename_Click"
+                                                    ToolTip="Change this SFXSceneGroup's GroupName" />
+                                            <Button Content="Interp Editor"
+                                                    Padding="8,2"
+                                                    Margin="4,0,0,0"
+                                                    IsEnabled="{Binding HasActiveSceneGroup}"
+                                                    Click="SceneGroup_OpenInInterpEditor_Click"
+                                                    ToolTip="Open parent InterpData in Interp Editor" />
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding SceneGroupHeaderTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding SceneGroupHeaderDetails}"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="340" MinWidth="220" />
+                                        <ColumnDefinition Width="5" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <DockPanel Grid.Column="0" LastChildFill="True">
+                                        <WrapPanel DockPanel.Dock="Top" Margin="4,4,4,4" Orientation="Horizontal">
+                                            <Button Content="+ Add ▾"
+                                                    Padding="7,2"
+                                                    Margin="0,0,4,2"
+                                                    IsEnabled="{Binding HasActiveSceneGroup}"
+                                                    Click="SceneGroup_AddMenuButton_Click"
+                                                    ToolTip="Add a new InterpGroup or clone one from another Scene Group">
+                                                <Button.ContextMenu>
+                                                    <ContextMenu>
+                                                        <MenuItem Header="New InterpGroup..." Click="SceneGroup_AddNewGroup_Click" />
+                                                        <MenuItem Header="New InterpGroupDirector" Click="SceneGroup_AddDirectorGroup_Click" />
+                                                        <Separator />
+                                                        <MenuItem Header="Clone InterpGroup from Another Scene..." Click="SceneGroup_CloneFromOtherScene_Click" />
+                                                    </ContextMenu>
+                                                </Button.ContextMenu>
+                                            </Button>
+                                            <Button Content="Clone &amp; Replace"
+                                                    Padding="7,2"
+                                                    Margin="0,0,4,2"
+                                                    IsEnabled="{Binding HasSelectedAttachedInterpGroup}"
+                                                    Click="SceneGroup_CloneAndReplaceGroup_Click"
+                                                    ToolTip="Deep-clone the selected attached InterpGroup and replace it in-place" />
+                                            <Button Content="Replace From..."
+                                                    Padding="7,2"
+                                                    Margin="0,0,4,2"
+                                                    IsEnabled="{Binding HasSelectedAttachedInterpGroup}"
+                                                    Click="SceneGroup_ReplaceGroupFromOther_Click"
+                                                    ToolTip="Replace the selected attached InterpGroup with a deep clone of any InterpGroup in this InterpData" />
+                                            <Button Content="Duplicate"
+                                                    Padding="7,2"
+                                                    Margin="0,0,4,2"
+                                                    IsEnabled="{Binding HasSelectedAttachedInterpGroup}"
+                                                    Click="SceneGroup_DuplicateGroup_Click"
+                                                    ToolTip="Duplicate the selected attached InterpGroup inside this Scene Group" />
+                                            <Button Content="↑"
+                                                    Padding="6,2"
+                                                    Margin="0,0,2,2"
+                                                    IsEnabled="{Binding CanMoveSelectedInterpGroupUp}"
+                                                    Click="SceneGroup_MoveGroupUp_Click"
+                                                    ToolTip="Move attached InterpGroup up within this Scene Group" />
+                                            <Button Content="↓"
+                                                    Padding="6,2"
+                                                    Margin="0,0,4,2"
+                                                    IsEnabled="{Binding CanMoveSelectedInterpGroupDown}"
+                                                    Click="SceneGroup_MoveGroupDown_Click"
+                                                    ToolTip="Move attached InterpGroup down within this Scene Group" />
+                                            <Button Content="Remove"
+                                                    Padding="7,2"
+                                                    Margin="0,0,0,2"
+                                                    IsEnabled="{Binding HasSelectedAttachedInterpGroup}"
+                                                    Click="SceneGroup_RemoveGroup_Click"
+                                                    ToolTip="Remove the selected InterpGroup from this Scene Group" />
+                                        </WrapPanel>
+                                        <TreeView x:Name="SceneGroupInterpTreeView"
+                                                  FontFamily="{DynamicResource AudemusDataFont}"
+                                                  FontSize="{DynamicResource AudemusDataFontSize}"
+                                                  ItemsSource="{Binding SceneGroupAttachedNodes}"
+                                                  SelectedItemChanged="SceneGroupInterpTreeView_SelectedItemChanged"
+                                                  PreviewMouseRightButtonDown="SceneGroupInterpTreeView_PreviewMouseRightButtonDown"
+                                                  ContextMenu="{StaticResource sceneGroupTreeContextMenu}">
+                                            <TreeView.Resources>
+                                                <HierarchicalDataTemplate DataType="{x:Type sequenceEditor:SceneGroupAttachedTreeItem}"
+                                                                          ItemsSource="{Binding Children}">
+                                                    <Grid Margin="1,2">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0"
+                                                                Width="8"
+                                                                Height="8"
+                                                                CornerRadius="4"
+                                                                VerticalAlignment="Center"
+                                                                Margin="0,0,6,0"
+                                                                Background="{Binding AccentBrush}" />
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding PrimaryText}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding SecondaryText}"
+                                                                       FontSize="10"
+                                                                       Opacity="0.75"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{Binding SecondaryText, Converter={StaticResource NullVisibilityConverter}}" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="2"
+                                                                   Text="{Binding BadgeText}"
+                                                                   Margin="8,0,2,0"
+                                                                   FontSize="10"
+                                                                   Opacity="0.75"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </HierarchicalDataTemplate>
+                                            </TreeView.Resources>
+                                            <TreeView.ItemContainerStyle>
+                                                <Style TargetType="{x:Type TreeViewItem}" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                                                    <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                                </Style>
+                                            </TreeView.ItemContainerStyle>
+                                        </TreeView>
+                                    </DockPanel>
+                                    <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+                                    <TabControl Grid.Column="2">
+                                        <TabItem Header="Interpreter">
+                                            <exportLoaderControls:InterpreterExportLoader x:Name="SceneGroup_InterpreterWPF" HideHexBox="True" />
+                                        </TabItem>
+                                        <TabItem Header="Metadata">
+                                            <exportLoaderControls:EntryMetadataExportLoader x:Name="SceneGroup_MetadataEditor" />
+                                        </TabItem>
+                                    </TabControl>
+                                </Grid>
+                            </DockPanel>
                         </TabItem>
                         <TabItem Header="InterpData" x:Name="InterpDataTab">
                             <Grid>

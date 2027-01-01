@@ -60,6 +60,7 @@ public partial class SequenceEditorWPF
         ClearInterpDataTree();
         InterpData_InterpreterWPF.UnloadExport();
         InterpData_MetadataEditor.UnloadExport();
+        ClearSceneGroupPanel();
         customSaveData.Clear();
 
         SequenceExports.ClearEx();
