@@ -1,0 +1,548 @@
+<UserControl x:Class="LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor.AudioEditorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:fa="http://schemas.fontawesome.com/icons/"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+             xmlns:local="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor"
+             mc:Ignorable="d"
+             d:DesignHeight="480" d:DesignWidth="680"
+             Focusable="True"
+             PreviewKeyDown="AudioEditorControl_PreviewKeyDown"
+             Unloaded="AudioEditorControl_Unloaded"
+             DataContext="{Binding RelativeSource={RelativeSource Self}}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <Style x:Key="ToolbarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="MinWidth" Value="28"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,3,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ToolbarIconToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="MinWidth" Value="28"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,3,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,4"/>
+        </Style>
+        <Style x:Key="ActionSplitButtonStyle" TargetType="lexui:SplitButton" BasedOn="{StaticResource {x:Type lexui:SplitButton}}">
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,4"/>
+        </Style>
+        <Style x:Key="ActionDropDownStyle" TargetType="lexui:DropDownButton" BasedOn="{StaticResource {x:Type lexui:DropDownButton}}">
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,4"/>
+        </Style>
+        <Style x:Key="MenuActionButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="6,6,6,4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" MinHeight="145"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header, status pills, live peak meter & volume -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,5" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                <!-- Live playback peak meter -->
+                <Border Width="52" Height="8" CornerRadius="3" Margin="0,0,8,0" VerticalAlignment="Center"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                        ToolTip="Live playback output level">
+                    <Grid ClipToBounds="True">
+                        <Border x:Name="LivePeakMeterBar" HorizontalAlignment="Left" Width="0" CornerRadius="2"
+                                Background="#FF3B82F6"/>
+                    </Grid>
+                </Border>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" MinWidth="22" MinHeight="22" Padding="3"
+                        Margin="0,0,3,0" BorderThickness="0" Background="Transparent"
+                        Click="MuteToggle_Click" ToolTip="Mute / Unmute">
+                    <fa:ImageAwesome x:Name="VolumeIcon" Icon="Solid_VolumeUp" Width="13" Height="13"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Slider x:Name="PlaybackVolumeSlider" Width="68" Minimum="0" Maximum="1" Value="0.75"
+                        VerticalAlignment="Center" IsMoveToPointEnabled="True"
+                        ValueChanged="PlaybackVolumeSlider_ValueChanged"
+                        ToolTip="Editor playback volume"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <fa:ImageAwesome Icon="Solid_SlidersH" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource AudioEntryTextBrush}"/>
+                <TextBlock Text="{Binding TrackDisplayName}" FontWeight="SemiBold" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" MaxWidth="280"
+                           ToolTip="{Binding TrackDisplayName}"/>
+                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" VerticalAlignment="Center"
+                        Background="#33D97706" BorderBrush="#FFD97706" BorderThickness="1"
+                        Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Modified" FontSize="10" FontWeight="SemiBold" Foreground="#FFF59E0B"/>
+                </Border>
+                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" VerticalAlignment="Center"
+                        Background="#280D9488" BorderBrush="#FF14B8A6" BorderThickness="1"
+                        Visibility="{Binding HasSplits, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding ClipCountText}" FontSize="10" FontWeight="SemiBold" Foreground="#FF2DD4BF"/>
+                </Border>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Transport, Clipboard, Undo/Redo, Load File, Zoom -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,5" LastChildFill="False">
+            <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="PlayPauseButton" Style="{StaticResource ToolbarIconButtonStyle}"
+                        Click="PlayPause_Click" IsEnabled="{Binding HasAudio}" ToolTip="Play / Pause (Space)">
+                    <fa:ImageAwesome x:Name="PlayPauseIcon" Icon="Solid_Play" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button x:Name="StopButton" Style="{StaticResource ToolbarIconButtonStyle}"
+                        Click="Stop_Click" IsEnabled="{Binding HasAudio}" ToolTip="Stop (Esc)">
+                    <fa:ImageAwesome Icon="Solid_Stop" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <ToggleButton x:Name="LoopToggleButton" Style="{StaticResource ToolbarIconToggleStyle}"
+                              IsChecked="{Binding LoopEnabled, Mode=TwoWay}" IsEnabled="{Binding HasAudio}"
+                              ToolTip="Loop selection (or entire track when nothing is selected) (L)">
+                    <StackPanel Orientation="Horizontal">
+                        <fa:ImageAwesome Icon="Solid_SyncAlt" Width="11" Height="11" Margin="0,0,4,0"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                        <TextBlock Text="Loop" FontSize="11"/>
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton x:Name="FxToggleButton" Style="{StaticResource ToolbarIconToggleStyle}"
+                              IsChecked="{Binding ApplyBankEffects, Mode=TwoWay}"
+                              IsEnabled="{Binding HasAudio}"
+                              ToolTip="{Binding FxToggleTooltip}">
+                    <TextBlock Text="FX" FontSize="11" FontWeight="SemiBold"/>
+                </ToggleButton>
+                <ToggleButton x:Name="CompareOriginalToggle" Style="{StaticResource ToolbarIconToggleStyle}"
+                              IsChecked="{Binding PreviewOriginalMode, Mode=TwoWay}"
+                              IsEnabled="{Binding DiffersFromOriginal}"
+                              ToolTip="A/B Compare: listen to the unmodified original audio">
+                    <TextBlock Text="Orig" FontSize="11"/>
+                </ToggleButton>
+
+                <Rectangle Width="1" Height="18" Margin="3,0,6,0" VerticalAlignment="Center"
+                           Fill="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Cut_Click"
+                        IsEnabled="{Binding HasSelection}" ToolTip="Cut selection (Ctrl+X)">
+                    <fa:ImageAwesome Icon="Solid_Cut" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Copy_Click"
+                        IsEnabled="{Binding HasSelection}" ToolTip="Copy selection (Ctrl+C)">
+                    <fa:ImageAwesome Icon="Solid_Copy" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Paste_Click"
+                        IsEnabled="{Binding CanPaste}" ToolTip="Paste at playhead / replace selection (Ctrl+V)">
+                    <fa:ImageAwesome Icon="Solid_Paste" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+
+                <Rectangle Width="1" Height="18" Margin="3,0,6,0" VerticalAlignment="Center"
+                           Fill="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Undo_Click"
+                        IsEnabled="{Binding CanUndo}" ToolTip="{Binding UndoTooltip}">
+                    <fa:ImageAwesome Icon="Solid_Undo" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Redo_Click"
+                        IsEnabled="{Binding CanRedo}" ToolTip="{Binding RedoTooltip}">
+                    <fa:ImageAwesome Icon="Solid_Redo" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="Revert_Click"
+                        IsEnabled="{Binding DiffersFromOriginal}" ToolTip="Revert to original audio (undoable)">
+                    <fa:ImageAwesome Icon="Solid_History" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+
+                <Rectangle Width="1" Height="18" Margin="3,0,6,0" VerticalAlignment="Center"
+                           Fill="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="LoadExternalFile_Click"
+                        ToolTip="Load an external audio file (WAV, MP3, FLAC, OGG, M4A, WEM) into the editor">
+                    <StackPanel Orientation="Horizontal">
+                        <fa:ImageAwesome Icon="Solid_FolderOpen" Width="11" Height="11" Margin="0,0,4,0"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Load…" FontSize="11"/>
+                    </StackPanel>
+                </Button>
+            </WrapPanel>
+
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                <TextBlock Text="{Binding ZoomText}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"
+                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="ZoomIn_Click"
+                        IsEnabled="{Binding HasAudio}" ToolTip="Zoom in (+ or Mouse Wheel)">
+                    <fa:ImageAwesome Icon="Solid_SearchPlus" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="ZoomOut_Click"
+                        IsEnabled="{Binding IsZoomedIn}" ToolTip="Zoom out (- or Mouse Wheel)">
+                    <fa:ImageAwesome Icon="Solid_SearchMinus" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Click="ZoomToSelection_Click"
+                        IsEnabled="{Binding HasSelection}" ToolTip="Zoom to selection">
+                    <fa:ImageAwesome Icon="Solid_ExpandArrowsAlt" Width="12" Height="12"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                </Button>
+                <Button Style="{StaticResource ToolbarIconButtonStyle}" Margin="0" Click="ResetZoom_Click"
+                        IsEnabled="{Binding IsZoomedIn}" ToolTip="Fit entire waveform (0)">
+                    <TextBlock Text="Fit" FontSize="11"/>
+                </Button>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 2: Interactive Waveform Canvas -->
+        <local:WaveformEditorControl x:Name="WaveformView" Grid.Row="2" MinHeight="145">
+            <local:WaveformEditorControl.ContextMenu>
+                <ContextMenu Opened="WaveformContextMenu_Opened">
+                    <MenuItem Header="Play / Pause" InputGestureText="Space" Click="PlayPause_Click"/>
+                    <MenuItem x:Name="CtxLoopItem" Header="Loop Selection" IsCheckable="True" Click="ContextToggleLoop_Click"/>
+                    <MenuItem x:Name="CtxFxItem" Header="Apply Bank Effects (FX)" IsCheckable="True" Click="ContextToggleFx_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="CtxCutItem" Header="Cut Selection" InputGestureText="Ctrl+X" Click="Cut_Click"/>
+                    <MenuItem x:Name="CtxCopyItem" Header="Copy Selection" InputGestureText="Ctrl+C" Click="Copy_Click"/>
+                    <MenuItem x:Name="CtxPasteItem" Header="Paste Here" InputGestureText="Ctrl+V" Click="ContextPasteHere_Click"/>
+                    <MenuItem x:Name="CtxDeleteItem" Header="Delete Selection" InputGestureText="Del" Click="DeleteSelection_Click"/>
+                    <MenuItem x:Name="CtxKeepItem" Header="Keep Selection" Click="KeepSelection_Click"/>
+                    <MenuItem x:Name="CtxSilenceItem" Header="Silence Selection" Click="SilenceSelection_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="CtxSplitHereItem" Header="Split Here" InputGestureText="S" Click="ContextSplitHere_Click"/>
+                    <MenuItem x:Name="CtxRemoveSplitItem" Header="Remove Split Marker" Click="ContextRemoveSplit_Click"/>
+                    <MenuItem x:Name="CtxInsertSilenceHereItem" Header="Insert 0.5s Silence Here" Click="ContextInsertHalfSecondSilence_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="CtxFadeInItem" Header="Fade In" Click="FadeIn_Click"/>
+                    <MenuItem x:Name="CtxFadeOutItem" Header="Fade Out" Click="FadeOut_Click"/>
+                    <MenuItem x:Name="CtxSpeedMenuItem" Header="Speed">
+                        <MenuItem Header="0.5x (Half Speed)" Click="QuickSpeedMenu_Click" Tag="0.5"/>
+                        <MenuItem Header="0.75x (Slower)" Click="QuickSpeedMenu_Click" Tag="0.75"/>
+                        <MenuItem Header="0.9x (Slightly Slower)" Click="QuickSpeedMenu_Click" Tag="0.9"/>
+                        <Separator/>
+                        <MenuItem Header="1.1x (Slightly Faster)" Click="QuickSpeedMenu_Click" Tag="1.1"/>
+                        <MenuItem Header="1.25x (Faster)" Click="QuickSpeedMenu_Click" Tag="1.25"/>
+                        <MenuItem Header="1.5x (Much Faster)" Click="QuickSpeedMenu_Click" Tag="1.5"/>
+                        <MenuItem Header="2.0x (Double Speed)" Click="QuickSpeedMenu_Click" Tag="2.0"/>
+                    </MenuItem>
+                    <MenuItem x:Name="CtxNormalizeItem" Header="Normalize (-1.0 dB)" Click="NormalizeDefault_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Select All" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
+                    <MenuItem x:Name="CtxZoomSelItem" Header="Zoom to Selection" Click="ZoomToSelection_Click"/>
+                    <MenuItem x:Name="CtxFitAllItem" Header="Fit Entire Waveform" InputGestureText="0" Click="ResetZoom_Click"/>
+                </ContextMenu>
+            </local:WaveformEditorControl.ContextMenu>
+        </local:WaveformEditorControl>
+
+        <!-- Row 3: Horizontal pan scrollbar (visible when zoomed in) -->
+        <ScrollBar x:Name="WaveformScrollBar" Grid.Row="3" Orientation="Horizontal" Height="14" Margin="0,2,0,0"
+                   Minimum="0" Maximum="1" ViewportSize="1" SmallChange="0.02" LargeChange="0.15"
+                   Visibility="{Binding IsZoomedIn, Converter={StaticResource BoolToVis}}"
+                   Scroll="WaveformScrollBar_Scroll"/>
+
+        <!-- Row 4: Selection readout & track diagnostics -->
+        <DockPanel Grid.Row="4" Margin="2,4,2,5" LastChildFill="True">
+            <TextBlock DockPanel.Dock="Right" Text="{Binding TrackDiagnosticsText}" FontSize="11"
+                       VerticalAlignment="Center" Margin="8,0,0,0"
+                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <TextBlock Text="{Binding SelectionReadoutText}" FontSize="11.5" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+
+        <!-- Row 5: Editing Action Buttons -->
+        <WrapPanel Grid.Row="5" Orientation="Horizontal" Margin="0,0,0,4">
+            <Button Content="Delete selection" Style="{StaticResource ActionButtonStyle}"
+                    Click="DeleteSelection_Click" IsEnabled="{Binding HasSelection}"
+                    ToolTip="Remove selected section and close the gap (Del)"/>
+            <Button Content="Keep selection" Style="{StaticResource ActionButtonStyle}"
+                    Click="KeepSelection_Click" IsEnabled="{Binding HasSelection}"
+                    ToolTip="Crop audio to keep only the selected region"/>
+            <Button Content="Silence selection" Style="{StaticResource ActionButtonStyle}"
+                    Click="SilenceSelection_Click" IsEnabled="{Binding HasSelection}"
+                    ToolTip="Mute the selected region while keeping track length unchanged"/>
+
+            <lexui:SplitButton x:Name="TrimSplitButton" Content="Trim silence" Style="{StaticResource ActionSplitButtonStyle}"
+                               Click="TrimSilenceDefault_Click" IsEnabled="{Binding HasAudio}"
+                               ToolTip="Automatically remove leading and trailing silence (click arrow for more trim options)">
+                <lexui:SplitButton.DropDownContent>
+                    <StackPanel MinWidth="205">
+                        <Button Content="Trim Silence (-40 dB, default)" Style="{StaticResource MenuActionButtonStyle}" Click="TrimSilenceDefault_Click"/>
+                        <Button Content="Trim Silence (-50 dB, gentle)" Style="{StaticResource MenuActionButtonStyle}" Click="TrimSilenceGentle_Click"/>
+                        <Button Content="Trim Silence (-30 dB, aggressive)" Style="{StaticResource MenuActionButtonStyle}" Click="TrimSilenceAggressive_Click"/>
+                        <Separator Margin="4,2"/>
+                        <Button Content="Trim Start (Before Playhead)" Style="{StaticResource MenuActionButtonStyle}" Click="TrimStart_Click"/>
+                        <Button Content="Trim End (After Playhead)" Style="{StaticResource MenuActionButtonStyle}" Click="TrimEnd_Click"/>
+                        <Button Content="Keep Selection (Trim Both Ends)" Style="{StaticResource MenuActionButtonStyle}" Click="KeepSelection_Click" IsEnabled="{Binding HasSelection}"/>
+                    </StackPanel>
+                </lexui:SplitButton.DropDownContent>
+            </lexui:SplitButton>
+
+            <lexui:SplitButton x:Name="SplitClipButton" Content="Split" Style="{StaticResource ActionSplitButtonStyle}"
+                               Click="Split_Click" IsEnabled="{Binding HasAudio}"
+                               ToolTip="Add a split marker at the playhead or selection edges (S)">
+                <lexui:SplitButton.DropDownContent>
+                    <StackPanel MinWidth="195">
+                        <Button Content="Split at Playhead / Selection (S)" Style="{StaticResource MenuActionButtonStyle}" Click="Split_Click"/>
+                        <Button Content="Keep Clip at Playhead" Style="{StaticResource MenuActionButtonStyle}" Click="KeepActiveClip_Click" IsEnabled="{Binding HasSplits}"/>
+                        <Button Content="Export Split Clips…" Style="{StaticResource MenuActionButtonStyle}" Click="ExportClips_Click" IsEnabled="{Binding HasSplits}"/>
+                        <Separator Margin="4,2"/>
+                        <Button Content="Clear All Splits" Style="{StaticResource MenuActionButtonStyle}" Click="ClearSplits_Click" IsEnabled="{Binding HasSplits}"/>
+                    </StackPanel>
+                </lexui:SplitButton.DropDownContent>
+            </lexui:SplitButton>
+
+            <lexui:DropDownButton x:Name="InsertSilenceDropDown" Content="Insert silence"
+                                  Style="{StaticResource ActionDropDownStyle}"
+                                  CloseOnFocusLoss="False" IsEnabled="{Binding HasAudio}"
+                                  ToolTip="Insert silence at playhead, start, or end to adjust dialogue timing">
+                <lexui:DropDownButton.DropDownContent>
+                    <StackPanel Margin="8" Width="225">
+                        <TextBlock Text="Insert Silence" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="+0.25s" Padding="6,2" Margin="0,0,4,4" Click="QuickInsertSilence_Click" Tag="0.25"/>
+                            <Button Content="+0.50s" Padding="6,2" Margin="0,0,4,4" Click="QuickInsertSilence_Click" Tag="0.5"/>
+                            <Button Content="+1.00s" Padding="6,2" Margin="0,0,4,4" Click="QuickInsertSilence_Click" Tag="1.0"/>
+                            <Button Content="+2.00s" Padding="6,2" Margin="0,0,0,4" Click="QuickInsertSilence_Click" Tag="2.0"/>
+                        </WrapPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Seconds:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <lexui:DoubleUpDown x:Name="InsertSilenceSecondsBox" Grid.Column="1"
+                                                Value="0.50" Minimum="0.01" Maximum="60.0" Increment="0.1" FormatString="F2"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Position:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="InsertSilencePositionCombo" Grid.Column="1" SelectedIndex="0">
+                                <ComboBoxItem Content="At Playhead"/>
+                                <ComboBoxItem Content="At Start"/>
+                                <ComboBoxItem Content="At End"/>
+                            </ComboBox>
+                        </Grid>
+                        <Button Content="Insert" HorizontalAlignment="Right" Padding="12,3" Click="InsertCustomSilence_Click"/>
+                    </StackPanel>
+                </lexui:DropDownButton.DropDownContent>
+            </lexui:DropDownButton>
+
+            <Button Content="Fade in" Style="{StaticResource ActionButtonStyle}"
+                    Click="FadeIn_Click" IsEnabled="{Binding HasAudio}"
+                    ToolTip="Smooth fade in across selection (or first 0.5s if nothing selected)"/>
+            <Button Content="Fade out" Style="{StaticResource ActionButtonStyle}"
+                    Click="FadeOut_Click" IsEnabled="{Binding HasAudio}"
+                    ToolTip="Smooth fade out across selection (or last 0.5s if nothing selected)"/>
+
+            <lexui:DropDownButton x:Name="VolumeDropDown" Content="Volume"
+                                  Style="{StaticResource ActionDropDownStyle}"
+                                  CloseOnFocusLoss="False" IsEnabled="{Binding HasAudio}"
+                                  ToolTip="Adjust loudness in dB for selection or entire track">
+                <lexui:DropDownButton.DropDownContent>
+                    <StackPanel Margin="8" Width="235">
+                        <TextBlock Text="Adjust Volume (dB)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding VolumeScopeText}" FontSize="10.5" Margin="0,0,0,6"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="-6 dB" Padding="6,2" Margin="0,0,4,4" Click="QuickVolume_Click" Tag="-6"/>
+                            <Button Content="-3 dB" Padding="6,2" Margin="0,0,4,4" Click="QuickVolume_Click" Tag="-3"/>
+                            <Button Content="+3 dB" Padding="6,2" Margin="0,0,4,4" Click="QuickVolume_Click" Tag="3"/>
+                            <Button Content="+6 dB" Padding="6,2" Margin="0,0,0,4" Click="QuickVolume_Click" Tag="6"/>
+                        </WrapPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="GainDbSlider" Minimum="-24" Maximum="24" Value="0"
+                                    TickFrequency="3" IsSnapToTickEnabled="False" VerticalAlignment="Center"
+                                    Margin="0,0,6,0" ValueChanged="GainDbSlider_ValueChanged"/>
+                            <lexui:DoubleUpDown x:Name="GainDbUpDown" Grid.Column="1"
+                                                Value="0.0" Minimum="-24" Maximum="24" Increment="0.5" FormatString="F1"
+                                                ValueChanged="GainDbUpDown_ValueChanged"/>
+                        </Grid>
+                        <DockPanel>
+                            <TextBlock x:Name="GainPreviewPeakText" FontSize="10.5" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+                            <Button DockPanel.Dock="Right" Content="Apply Gain" Padding="10,3" Click="ApplyCustomVolume_Click"/>
+                        </DockPanel>
+                    </StackPanel>
+                </lexui:DropDownButton.DropDownContent>
+            </lexui:DropDownButton>
+
+            <lexui:SplitButton x:Name="NormalizeSplitButton" Content="Normalize" Style="{StaticResource ActionSplitButtonStyle}"
+                               Click="NormalizeDefault_Click" IsEnabled="{Binding HasAudio}"
+                               ToolTip="Normalize peak amplitude to -1.0 dB (click arrow for other target levels)">
+                <lexui:SplitButton.DropDownContent>
+                    <StackPanel MinWidth="195">
+                        <Button Content="Normalize to 0.0 dB (Max)" Style="{StaticResource MenuActionButtonStyle}" Click="NormalizePreset_Click" Tag="0"/>
+                        <Button Content="Normalize to -0.5 dB" Style="{StaticResource MenuActionButtonStyle}" Click="NormalizePreset_Click" Tag="-0.5"/>
+                        <Button Content="Normalize to -1.0 dB (Default)" Style="{StaticResource MenuActionButtonStyle}" Click="NormalizePreset_Click" Tag="-1"/>
+                        <Button Content="Normalize to -3.0 dB" Style="{StaticResource MenuActionButtonStyle}" Click="NormalizePreset_Click" Tag="-3"/>
+                        <Button Content="Normalize to -6.0 dB" Style="{StaticResource MenuActionButtonStyle}" Click="NormalizePreset_Click" Tag="-6"/>
+                    </StackPanel>
+                </lexui:SplitButton.DropDownContent>
+            </lexui:SplitButton>
+
+            <lexui:DropDownButton x:Name="SpeedDropDown" Content="Speed"
+                                  Style="{StaticResource ActionDropDownStyle}"
+                                  CloseOnFocusLoss="False" IsEnabled="{Binding HasAudio}"
+                                  ToolTip="Speed up or slow down the selected region (or entire track)">
+                <lexui:DropDownButton.DropDownContent>
+                    <StackPanel Margin="8" Width="255">
+                        <TextBlock Text="Adjust Speed" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding VolumeScopeText}" FontSize="10.5" Margin="0,0,0,6"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <TextBlock Text="Slow down:" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <WrapPanel Margin="0,0,0,5">
+                            <Button Content="0.5x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="0.5"/>
+                            <Button Content="0.75x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="0.75"/>
+                            <Button Content="0.85x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="0.85"/>
+                            <Button Content="0.9x" Padding="6,2" Margin="0,0,0,4" Click="QuickSpeed_Click" Tag="0.9"/>
+                        </WrapPanel>
+                        <TextBlock Text="Speed up:" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="1.1x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="1.1"/>
+                            <Button Content="1.25x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="1.25"/>
+                            <Button Content="1.5x" Padding="6,2" Margin="0,0,4,4" Click="QuickSpeed_Click" Tag="1.5"/>
+                            <Button Content="2.0x" Padding="6,2" Margin="0,0,0,4" Click="QuickSpeed_Click" Tag="2.0"/>
+                        </WrapPanel>
+                        <TextBlock Text="Custom multiplier (0.25x – 4.00x):" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="74"/>
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="SpeedFactorSlider" Minimum="0.25" Maximum="3.0" Value="1.0"
+                                    TickFrequency="0.25" IsSnapToTickEnabled="False" VerticalAlignment="Center"
+                                    Margin="0,0,6,0" ValueChanged="SpeedFactorSlider_ValueChanged"/>
+                            <lexui:DoubleUpDown x:Name="SpeedFactorUpDown" Grid.Column="1"
+                                                Value="1.00" Minimum="0.25" Maximum="4.00" Increment="0.05" FormatString="F2"
+                                                ValueChanged="SpeedFactorUpDown_ValueChanged"/>
+                        </Grid>
+                        <CheckBox x:Name="PreservePitchCheckBox" Content="Preserve pitch (voice-friendly)"
+                                  IsChecked="True" Margin="0,0,0,8" FontSize="11"
+                                  ToolTip="Keep original voice pitch when changing speed; uncheck for classic pitch-shifted speed change"/>
+                        <DockPanel>
+                            <TextBlock x:Name="SpeedPreviewDurationText" FontSize="10.5" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+                            <Button DockPanel.Dock="Right" Content="Apply Speed" Padding="10,3" Click="ApplyCustomSpeed_Click"/>
+                        </DockPanel>
+                    </StackPanel>
+                </lexui:DropDownButton.DropDownContent>
+            </lexui:DropDownButton>
+        </WrapPanel>
+
+        <!-- Row 6: AFC Destination & Save / Export Footer -->
+        <Border Grid.Row="6" Padding="7,6" CornerRadius="4" BorderThickness="1"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+            <StackPanel>
+                <!-- AFC name row (shown for external WwiseStream exports) -->
+                <Grid Margin="0,0,0,6" Visibility="{Binding ShowAfcDestinationRow, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*" MinWidth="130"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="AFC:" VerticalAlignment="Center" Margin="0,0,6,0" FontWeight="SemiBold"/>
+                    <lexui:WatermarkTextBox x:Name="AfcNameTextBox" Grid.Column="1"
+                                            Watermark="Custom AFC name (without .afc)"
+                                            Text="{Binding DestinationAfcName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            VerticalContentAlignment="Center" Padding="4,2"
+                                            ToolTip="{Binding AfcDestinationTooltip}"/>
+                    <Button Grid.Column="2" Margin="4,0,0,0" Padding="6,3" Click="RegenerateAfcName_Click"
+                            ToolTip="Generate a new unique AFC name that does not override any existing AFCs">
+                        <fa:ImageAwesome Icon="Solid_Dice" Width="12" Height="12"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </Button>
+                    <TextBlock x:Name="AfcStatusTextBlock" Grid.Column="3" Margin="8,0,0,0" VerticalAlignment="Center"
+                               FontSize="11" FontWeight="SemiBold"
+                               Text="{Binding AfcStatusText}"
+                               ToolTip="{Binding AfcDestinationTooltip}"/>
+                </Grid>
+
+                <!-- Encoding options + Export / Apply actions -->
+                <DockPanel LastChildFill="False">
+                    <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0"
+                                    Visibility="{Binding ShowWwiseOptions, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Rate:" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="11.5"/>
+                            <ComboBox x:Name="SampleRateComboBox" Width="92" FontSize="11.5"
+                                      SelectedValuePath="Tag" SelectedIndex="0"
+                                      ToolTip="Target sample rate when encoding to Wwise">
+                                <ComboBoxItem Content="Original" Tag="0"/>
+                                <ComboBoxItem Content="24000 Hz" Tag="24000"/>
+                                <ComboBoxItem Content="32000 Hz" Tag="32000"/>
+                                <ComboBoxItem Content="44100 Hz" Tag="44100"/>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <CheckBox x:Name="UpdateEventsCheckBox" Content="Update event lengths" FontSize="11.5"
+                                  VerticalAlignment="Center" Margin="0,0,10,0"
+                                  IsChecked="{Binding UpdateReferencedEvents, Mode=TwoWay}"
+                                  Visibility="{Binding ShowUpdateEventsOption, Converter={StaticResource BoolToVis}}"
+                                  ToolTip="Update referencing WwiseEvent duration properties to match the edited audio length"/>
+
+                        <TextBlock Text="{Binding TargetSummaryText}" FontSize="11" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   Visibility="{Binding ShowTargetSummaryText, Converter={StaticResource BoolToVis}}"/>
+                    </WrapPanel>
+
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <Button Content="Export Clips…" Padding="8,4" Margin="0,0,5,0" Click="ExportClips_Click"
+                                Visibility="{Binding HasSplits, Converter={StaticResource BoolToVis}}"
+                                ToolTip="{Binding ExportClipsTooltip}"/>
+                        <lexui:SplitButton x:Name="ExportWavSplitButton" Content="{Binding ExportWavButtonText}"
+                                           Padding="8,4" Margin="0,0,5,0"
+                                           Click="ExportWav_Click" IsEnabled="{Binding HasAudio}"
+                                           ToolTip="{Binding ExportWavTooltip}">
+                            <lexui:SplitButton.DropDownContent>
+                                <StackPanel MinWidth="175">
+                                    <Button Content="Export WAV (Dry)…" Style="{StaticResource MenuActionButtonStyle}" Click="ExportWavDry_Click"/>
+                                    <Button Content="Export WAV (with FX)…" Style="{StaticResource MenuActionButtonStyle}" Click="ExportWavWithFx_Click" IsEnabled="{Binding HasBankEffects}"/>
+                                </StackPanel>
+                            </lexui:SplitButton.DropDownContent>
+                        </lexui:SplitButton>
+                        <Button x:Name="ApplyButton" Content="{Binding ApplyButtonText}" Padding="11,4" FontWeight="SemiBold"
+                                Click="Apply_Click" IsEnabled="{Binding CanApply}"
+                                ToolTip="{Binding ApplyButtonTooltip}"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

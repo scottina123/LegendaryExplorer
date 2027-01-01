@@ -24,6 +24,7 @@ using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorer.Tools.Soundplorer;
 using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorer.UnrealExtensions.Classes;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor;
 using LegendaryExplorerCore.Gammtek.IO;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
@@ -125,6 +126,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         private bool RestartingDueToLoop;
 
         private SoundpanelAudioPlayer _audioPlayer;
+        private object _audioEditorLoadedSource;
+        private bool _isApplyingFromAudioEditor;
+
+        public bool ShowAudioEditorTab => !PlayBackOnlyMode && !MiniPlayerMode;
+        private bool IsAudioEditorTabSelected => SoundPanel_TabsControl?.SelectedItem == SoundPanel_AudioEditorTab;
 
         #region Dependency Properties
 
@@ -155,9 +161,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
         private static void PlayBackOnlyModeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (d is Soundpanel)
+            if (d is Soundpanel sp)
             {
-                //do nothing?
+                sp.OnPropertyChanged(nameof(ShowAudioEditorTab));
+                if ((bool)e.NewValue && sp.IsAudioEditorTabSelected)
+                {
+                    sp.SoundPanel_TabsControl.SelectedItem = sp.SoundPanel_PlayerTab;
+                }
             }
         }
 
@@ -201,6 +211,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         {
             if (d is Soundpanel sp)
             {
+                sp.OnPropertyChanged(nameof(ShowAudioEditorTab));
                 if ((bool)e.NewValue)
                 {
                     // MiniPlayerMode enabled
@@ -213,7 +224,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                     // MiniPlayerMode disabled
                     sp.ExportInfoListBox.Visibility = Visibility.Visible;
                     foreach (var item in sp.SoundPanel_TabsControl.Items)
-                        ((TabItem)item).Visibility = Visibility.Visible;
+                    {
+                        var tab = (TabItem)item;
+                        tab.Visibility = tab == sp.SoundPanel_AudioEditorTab && !sp.ShowAudioEditorTab
+                            ? Visibility.Collapsed
+                            : Visibility.Visible;
+                    }
                 }
             }
         }
@@ -235,20 +251,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                                              && MatchesHircFilter(hirc, HIRCFilterText, SelectedHIRCCategory);
             HIRCCategoryOptions.Add(AllHircCategories);
             InitializeComponent();
+            AudioEditorView.ApplyHandler = ApplyEditedAudioAsync;
+            AudioEditorView.SetBinding(AudioEditorControl.ApplyBankEffectsProperty,
+                new Binding(nameof(ApplyBankEffects)) { Source = this, Mode = BindingMode.TwoWay });
         }
 
         public override void PopOut()
         {
             if (CurrentLoadedExport != null)
             {
-                var elhw = new ExportLoaderHostedWindow(new Soundpanel(), CurrentLoadedExport)
+                var popped = new Soundpanel { ApplyBankEffects = ApplyBankEffects };
+                bool openInEditor = IsAudioEditorTabSelected;
+                var elhw = new ExportLoaderHostedWindow(popped, CurrentLoadedExport)
                 {
                     Title = $"Sound Player - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}",
-                    Height = 400,
-                    Width = 400
+                    Height = openInEditor ? 540 : 400,
+                    Width = openInEditor ? 760 : 400
                 };
                 elhw.Show();
+                if (openInEditor)
+                {
+                    popped.OpenAudioEditorTab();
+                }
             }
+        }
+
+        public void OpenAudioEditorTab()
+        {
+            if (!ShowAudioEditorTab || SoundPanel_TabsControl == null || SoundPanel_AudioEditorTab == null) return;
+            SoundPanel_TabsControl.SelectedItem = SoundPanel_AudioEditorTab;
+            SyncAudioEditorToCurrentSelection();
         }
 
         public override void PoppedOut(ExportLoaderHostedWindow elhw)
@@ -469,7 +501,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                     {
                         ExportInformationList.Add($"Referenced by WwiseEvent #{requestedExport.UIndex} : {requestedExport.ObjectName.Instanced}");
                     }
-                    SoundPanel_TabsControl.SelectedItem = SoundPanel_PlayerTab;
+                    if (SoundPanel_TabsControl.SelectedItem == SoundPanel_HircsTab)
+                    {
+                        SoundPanel_TabsControl.SelectedItem = SoundPanel_PlayerTab;
+                    }
                     WwiseStream w = exportEntry.GetBinaryData<WwiseStream>();
                     ExportInformationList.Add($"Filename : {w.Filename ?? "Stored in this package"}");
                     if (!PlayBackOnlyMode)
@@ -563,7 +598,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                     if (!CanEditBank)
                     {
                         ExportInformationList.Add(wb.Bank == null ? "Empty soundbank." : "Legacy LE2 soundbank (version 38) is read-only.");
-                        SoundPanel_TabsControl.SelectedItem = SoundPanel_PlayerTab;
+                        if (SoundPanel_TabsControl.SelectedItem == SoundPanel_HircsTab)
+                        {
+                            SoundPanel_TabsControl.SelectedItem = SoundPanel_PlayerTab;
+                        }
                         HIRCObjects.Clear();
                     }
                     else if (!refreshingBank || !HasPendingHIRCChanges)
@@ -645,6 +683,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             finally
             {
                 OnPropertyChanged(nameof(CanExportAudioFlag));
+                if (IsAudioEditorTabSelected && !_isApplyingFromAudioEditor)
+                {
+                    SyncAudioEditorToCurrentSelection();
+                }
             }
         }
 
@@ -656,6 +698,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             CanEditBank = false;
             CurrentLoadedExport = null;
             OnPropertyChanged(nameof(CanExportAudioFlag));
+            if (CurrentLoadedISACTEntry == null && CurrentLoadedAFCFileEntry == null && !_isApplyingFromAudioEditor)
+            {
+                _audioEditorLoadedSource = null;
+                AudioEditorView?.ClearAudio();
+            }
         }
 
         private void ClearNavigationTargets()
@@ -876,6 +923,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                     ExportInformationList.Add("0x50-56 Fully unknown: " + GetHexForUI(headerbytes, 0x50, 6, endian));
                     CurrentLoadedAFCFileEntry = aEntry;
                     OnPropertyChanged(nameof(CanExportAudioFlag));
+                    if (IsAudioEditorTabSelected)
+                    {
+                        SyncAudioEditorToCurrentSelection();
+                    }
                 }
             }
             catch
@@ -887,6 +938,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         {
             CurrentLoadedAFCFileEntry = null;
             OnPropertyChanged(nameof(CanExportAudioFlag));
+            if (CurrentLoadedExport == null && CurrentLoadedISACTEntry == null)
+            {
+                _audioEditorLoadedSource = null;
+                AudioEditorView?.ClearAudio();
+            }
         }
 
         #endregion
@@ -901,6 +957,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
                 CurrentLoadedISACTEntry = entry;
                 OnPropertyChanged(nameof(CanExportAudioFlag));
+                if (IsAudioEditorTabSelected)
+                {
+                    SyncAudioEditorToCurrentSelection();
+                }
             }
             catch
             {
@@ -911,6 +971,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         {
             CurrentLoadedISACTEntry = null;
             OnPropertyChanged(nameof(CanExportAudioFlag));
+            if (CurrentLoadedExport == null && CurrentLoadedAFCFileEntry == null)
+            {
+                _audioEditorLoadedSource = null;
+                AudioEditorView?.ClearAudio();
+            }
         }
 
         #endregion
@@ -1200,6 +1265,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         /// </summary>
         public void StartPlayingCurrentSelection()
         {
+            if (IsAudioEditorTabSelected)
+            {
+                return;
+            }
             if (_playbackState == PlaybackState.Stopped)
             {
                 StartOrPausePlaying();
@@ -1316,6 +1385,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         public void FreeAudioResources()
         {
             StopPlaying();
+            AudioEditorView?.StopPlayback();
             _audioPlayer?.Dispose();
         }
 
@@ -1837,6 +1907,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         private void ExportInfoListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             OnPropertyChanged(nameof(CanExportAudioFlag));
+            if (IsAudioEditorTabSelected && !_isApplyingFromAudioEditor)
+            {
+                SyncAudioEditorToCurrentSelection();
+            }
             object currentSelectedItem = ExportInfoListBox.SelectedItem;
             if (_playbackState == PlaybackState.Playing && 
                 (currentSelectedItem is EmbeddedWEMFile || currentSelectedItem is ISACTListBankChunk bankEntry && bankEntry.SampleData != null))
@@ -1954,6 +2028,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         private void Soundpanel_Unloaded(object sender, RoutedEventArgs e)
         {
             seekbarUpdateTimer?.Stop();
+            AudioEditorView?.StopPlayback();
         }
 
         /// <summary>
@@ -1962,15 +2037,421 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         public void Soundpanel_Unload()
         {
             StopPlaying();
+            AudioEditorView?.StopPlayback();
             _audioPlayer?.Dispose();
         }
 
         public override void Dispose()
         {
             FreeAudioResources();
+            AudioEditorView?.Dispose();
             HIRCItemEditor?.Dispose();
             waveformImage.Source = null;
             CurrentLoadedWwisebank = null;
+        }
+
+        #endregion
+
+        #region Audio Editor Tab Integration
+
+        private void SoundPanel_TabsControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!ReferenceEquals(e.OriginalSource, SoundPanel_TabsControl)) return;
+
+            bool editorSelected = IsAudioEditorTabSelected;
+            if (BottomPlayerBarGrid != null)
+            {
+                BottomPlayerBarGrid.Visibility = editorSelected ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            if (editorSelected)
+            {
+                StopPlaying();
+                if (CurrentLoadedExport?.ClassName == "WwiseBank" && ExportInfoListBox.SelectedItem is not EmbeddedWEMFile)
+                {
+                    var firstWem = ExportInformationList.OfType<EmbeddedWEMFile>().FirstOrDefault();
+                    if (firstWem != null)
+                    {
+                        ExportInfoListBox.SelectedItem = firstWem;
+                    }
+                }
+                SyncAudioEditorToCurrentSelection();
+            }
+            else
+            {
+                AudioEditorView?.StopPlayback();
+            }
+        }
+
+        private object GetCurrentAudioEditorSourceKey()
+        {
+            if (CurrentLoadedISACTEntry != null) return CurrentLoadedISACTEntry;
+            if (CurrentLoadedAFCFileEntry != null) return CurrentLoadedAFCFileEntry;
+            if (CurrentLoadedExport == null) return null;
+            return CurrentLoadedExport.ClassName switch
+            {
+                "WwiseStream" => CurrentLoadedExport,
+                "WwiseBank" => ExportInfoListBox.SelectedItem as EmbeddedWEMFile,
+                "SoundNodeWave" => ExportInfoListBox.SelectedItem as ISACTListBankChunk,
+                _ => null
+            };
+        }
+
+        private void SyncAudioEditorToCurrentSelection(bool forceReload = false)
+        {
+            if (AudioEditorView == null) return;
+
+            object sourceKey = GetCurrentAudioEditorSourceKey();
+            if (!forceReload && ReferenceEquals(sourceKey, _audioEditorLoadedSource) && sourceKey != null)
+            {
+                return;
+            }
+
+            _audioEditorLoadedSource = sourceKey;
+            if (sourceKey == null)
+            {
+                string emptyMsg = CurrentLoadedExport?.ClassName == "WwiseBank"
+                    ? "Select an embedded WEM in the Player tab to edit"
+                    : "No playable audio selected";
+                AudioEditorView.ClearAudio(emptyMsg);
+                return;
+            }
+
+            try
+            {
+                using Stream pcmStream = GetPCMStream();
+                if (pcmStream == null)
+                {
+                    AudioEditorView.ClearAudio("Audio stream could not be decoded");
+                    return;
+                }
+
+                var buffer = AudioEditorBuffer.FromStream(pcmStream);
+                var targetInfo = BuildAudioEditorTargetInfo();
+                AudioEditorView.LoadAudio(buffer, targetInfo);
+            }
+            catch (Exception ex)
+            {
+                AudioEditorView.ClearAudio($"Decode failed: {ex.Message}");
+            }
+        }
+
+        private AudioEditorTargetInfo BuildAudioEditorTargetInfo()
+        {
+            ResolvedBankAudioEffects bankEffects = null;
+            try
+            {
+                bankEffects = ResolveCurrentBankEffects();
+            }
+            catch
+            {
+                bankEffects = ResolvedBankAudioEffects.Empty();
+            }
+
+            if (CurrentLoadedISACTEntry != null)
+            {
+                string title = CurrentLoadedISACTEntry.TitleInfo?.Value ?? "ISACT Sample";
+                bool canReplaceIsb = HostingControl is SoundplorerWPF sp && File.Exists(sp.LoadedISBFilePath)
+                                     && CurrentLoadedISACTEntry.GetChunk("indx") is IntBankChunk;
+                return new AudioEditorTargetInfo(
+                    AudioEditorTargetKind.ExternalIsbSample,
+                    title,
+                    Path.GetFileNameWithoutExtension(title),
+                    null,
+                    MEGame.LE1,
+                    canReplaceIsb,
+                    "Apply to ISB",
+                    "External ISB file is not available for replacement",
+                    "External ISACT Sample Bank (.isb)",
+                    false,
+                    bankEffects);
+            }
+
+            if (CurrentLoadedAFCFileEntry != null)
+            {
+                string baseName = $"{Path.GetFileNameWithoutExtension(CurrentLoadedAFCFileEntry.AFCPath)}_{CurrentLoadedAFCFileEntry.Offset}";
+                return new AudioEditorTargetInfo(
+                    AudioEditorTargetKind.ReadOnlyAfcEntry,
+                    baseName,
+                    baseName,
+                    null,
+                    CurrentLoadedAFCFileEntry.Entry.CodebookGame,
+                    false,
+                    "Apply",
+                    "Standalone AFC entries cannot be edited in place. Use Export WAV or open the referencing package.",
+                    "Read-only AFC entry (Export WAV available)",
+                    false,
+                    bankEffects);
+            }
+
+            if (CurrentLoadedExport?.ClassName == "WwiseStream")
+            {
+                var stream = CurrentLoadedExport.GetBinaryData<WwiseStream>();
+                bool supported = !CurrentLoadedExport.IsDefaultObject && WwiseAudio.SupportsReplacement(CurrentLoadedExport.Game);
+                string display = $"#{CurrentLoadedExport.UIndex} {CurrentLoadedExport.ObjectName.Instanced}";
+                string disabledReason = CurrentLoadedExport.Game == MEGame.ME2
+                    ? "Replacing WwiseStream audio is not supported in ME2. Use Export WAV instead."
+                    : "Replacement is not supported for this WwiseStream.";
+
+                if (stream.IsPCCStored)
+                {
+                    return new AudioEditorTargetInfo(
+                        AudioEditorTargetKind.EmbeddedWwiseStream,
+                        display,
+                        CurrentLoadedExport.ObjectName.Instanced,
+                        CurrentLoadedExport.FileRef,
+                        CurrentLoadedExport.Game,
+                        supported,
+                        "Apply to Export",
+                        disabledReason,
+                        "Stored in package (embedded)",
+                        CurrentLoadedExport.Game.IsGame3(),
+                        bankEffects);
+                }
+
+                return new AudioEditorTargetInfo(
+                    AudioEditorTargetKind.ExternalWwiseStream,
+                    display,
+                    CurrentLoadedExport.ObjectName.Instanced,
+                    CurrentLoadedExport.FileRef,
+                    CurrentLoadedExport.Game,
+                    supported,
+                    "Apply to Export",
+                    disabledReason,
+                    string.Empty,
+                    CurrentLoadedExport.Game.IsGame3(),
+                    bankEffects);
+            }
+
+            if (CurrentLoadedExport?.ClassName == "WwiseBank" && ExportInfoListBox.SelectedItem is EmbeddedWEMFile wem)
+            {
+                bool supported = CanEditBank && !CurrentLoadedExport.IsDefaultObject && WwiseAudio.SupportsReplacement(CurrentLoadedExport.Game);
+                return new AudioEditorTargetInfo(
+                    AudioEditorTargetKind.WwiseBankWem,
+                    $"{CurrentLoadedExport.ObjectName.Instanced} · 0x{wem.Id:X8}",
+                    $"{CurrentLoadedExport.ObjectName.Instanced}_0x{wem.Id:X8}",
+                    CurrentLoadedExport.FileRef,
+                    CurrentLoadedExport.Game,
+                    supported,
+                    "Apply to Bank",
+                    CanEditBank ? "Replacement is not supported for this game." : "This soundbank is read-only.",
+                    $"Embedded WEM 0x{wem.Id:X8}",
+                    false,
+                    bankEffects);
+            }
+
+            if (CurrentLoadedExport?.ClassName == "SoundNodeWave" && ExportInfoListBox.SelectedItem is ISACTListBankChunk sample)
+            {
+                string title = sample.TitleInfo?.Value ?? CurrentLoadedExport.ObjectName.Instanced;
+                bool canReplace = !CurrentLoadedExport.IsDefaultObject
+                                  && sample.SampleData != null
+                                  && sample.GetChunk("indx") is IntBankChunk;
+                return new AudioEditorTargetInfo(
+                    AudioEditorTargetKind.EmbeddedSoundNodeWave,
+                    title,
+                    Path.GetFileNameWithoutExtension(title),
+                    CurrentLoadedExport.FileRef,
+                    CurrentLoadedExport.Game,
+                    canReplace,
+                    "Apply to Export",
+                    "Only embedded SoundNodeWave samples can be replaced directly here. Streamed samples are stored in an external ISB.",
+                    canReplace ? "Embedded ISACT sample (SoundNodeWave)" : "Streamed ISACT sample (open .isb to edit)",
+                    false,
+                    bankEffects);
+            }
+
+            return new AudioEditorTargetInfo(
+                AudioEditorTargetKind.ReadOnlyOther,
+                CurrentLoadedExport?.ObjectName.Instanced ?? "Audio",
+                CurrentLoadedExport?.ObjectName.Instanced ?? "Audio",
+                CurrentLoadedExport?.FileRef,
+                CurrentLoadedExport?.Game ?? MEGame.Unknown,
+                false,
+                "Apply",
+                "Replacement is not supported for this entry.",
+                "Read-only audio",
+                false,
+                bankEffects);
+        }
+
+        private async Task<bool> ApplyEditedAudioAsync(AudioEditorApplyRequest request)
+        {
+            if (request?.Buffer == null || request.Buffer.FrameCount == 0) return false;
+
+            string tempDir = Path.Combine(Path.GetTempPath(), $"LEX_AudioEditor_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string tempWav = Path.Combine(tempDir, "edited.wav");
+
+            try
+            {
+                request.Buffer.SaveWav(tempWav);
+
+                if (CurrentLoadedISACTEntry != null)
+                {
+                    return await ApplyEditedExternalIsbSampleAsync(tempWav);
+                }
+
+                var export = CurrentLoadedExport;
+                if (export == null || export.IsDefaultObject) return false;
+
+                if (export.ClassName == "WwiseStream")
+                {
+                    if (!WwiseAudio.SupportsReplacement(export.Game)) return false;
+                    StopPlaying();
+                    if (HostingControl != null)
+                    {
+                        HostingControl.BusyText = "Encoding and applying edited audio";
+                        HostingControl.IsBusy = true;
+                    }
+                    _isApplyingFromAudioEditor = true;
+                    try
+                    {
+                        byte[] encoded = await AudioImport.EncodeWwiseAsync(export.Game, tempWav, request.TargetSampleRate);
+                        WwiseAudio.ReplaceStream(export, encoded, request.DestinationAfcName, request.UpdateReferencedEvents);
+                        LoadExport(export);
+                        UpdateAudioStream();
+                        _audioEditorLoadedSource = export;
+                        return true;
+                    }
+                    finally
+                    {
+                        _isApplyingFromAudioEditor = false;
+                        if (HostingControl != null) HostingControl.IsBusy = false;
+                    }
+                }
+
+                if (export.ClassName == "WwiseBank" && ExportInfoListBox.SelectedItem is EmbeddedWEMFile wem)
+                {
+                    if (!CanEditBank || !WwiseAudio.SupportsReplacement(export.Game)) return false;
+                    StopPlaying();
+                    if (HostingControl != null)
+                    {
+                        HostingControl.BusyText = "Encoding and applying edited audio to bank";
+                        HostingControl.IsBusy = true;
+                    }
+                    _isApplyingFromAudioEditor = true;
+                    try
+                    {
+                        byte[] encoded = await AudioImport.EncodeWwiseAsync(export.Game, tempWav, request.TargetSampleRate);
+                        var bank = WwiseAudio.ReplaceEmbedded(export, wem.Id, encoded);
+                        CurrentLoadedWwisebank = bank;
+                        int index = ExportInformationList.IndexOf(wem);
+                        if (index >= 0)
+                        {
+                            var updatedWem = new EmbeddedWEMFile(bank.Bank.EmbeddedFiles.Single(file => file.Id == wem.Id).Data, wem.Name, wem.Id);
+                            ExportInformationList[index] = updatedWem;
+                            ExportInfoListBox.SelectedIndex = index;
+                            _audioEditorLoadedSource = updatedWem;
+                        }
+                        UpdateAudioStream();
+                        return true;
+                    }
+                    finally
+                    {
+                        _isApplyingFromAudioEditor = false;
+                        if (HostingControl != null) HostingControl.IsBusy = false;
+                    }
+                }
+
+                if (export.ClassName == "SoundNodeWave" && ExportInfoListBox.SelectedItem is ISACTListBankChunk sample)
+                {
+                    if (sample.GetChunk("indx") is not IntBankChunk index)
+                        throw new InvalidDataException("The selected recording has no resource index.");
+                    StopPlaying();
+                    if (HostingControl != null)
+                    {
+                        HostingControl.BusyText = "Applying edited ISACT audio";
+                        HostingControl.IsBusy = true;
+                    }
+                    _isApplyingFromAudioEditor = true;
+                    try
+                    {
+                        ISACTAudio.ReplaceEmbeddedSample(export, index.Value, tempWav, expectedSampleName: sample.TitleInfo.Value);
+                        LoadExport(export);
+                        UpdateAudioStream();
+                        _audioEditorLoadedSource = ExportInfoListBox.SelectedItem;
+                        return true;
+                    }
+                    finally
+                    {
+                        _isApplyingFromAudioEditor = false;
+                        if (HostingControl != null) HostingControl.IsBusy = false;
+                    }
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), ex.Message, "Apply edited audio failed",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(tempDir))
+                        Directory.Delete(tempDir, recursive: true);
+                }
+                catch
+                {
+                    // Best-effort temp cleanup
+                }
+            }
+        }
+
+        private async Task<bool> ApplyEditedExternalIsbSampleAsync(string editedWavPath)
+        {
+            if (CurrentLoadedISACTEntry == null || HostingControl is not SoundplorerWPF soundplorer ||
+                !File.Exists(soundplorer.LoadedISBFilePath))
+                return false;
+
+            if (CurrentLoadedISACTEntry.GetChunk("indx") is not IntBankChunk sampleIndexChunk)
+            {
+                MessageBox.Show(Window.GetWindow(this), "The selected ISACT sample has no resource index.",
+                    "Cannot replace sample", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+
+            string bankPath = soundplorer.LoadedISBFilePath;
+            int sampleIndex = sampleIndexChunk.Value;
+            string sampleName = CurrentLoadedISACTEntry.TitleInfo.Value;
+
+            string[] packages = [];
+            MessageBoxResult updatePackage = MessageBox.Show(Window.GetWindow(this),
+                "Replacing audio can shift offsets in every package that uses this ISB.\n\nSelect all matching LE1 packages to refresh now?",
+                "Refresh LE1 streaming metadata", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (updatePackage == MessageBoxResult.Cancel)
+                return false;
+            if (updatePackage == MessageBoxResult.Yes)
+            {
+                packages = SoundplorerWPF.SelectStreamingPackages(Window.GetWindow(this));
+                if (packages.Length == 0)
+                    return false;
+            }
+
+            try
+            {
+                HostingControl.IsBusy = true;
+                HostingControl.BusyText = "Compiling and replacing ISACT sample";
+                FreeAudioResources();
+                var result = await ISACTBankBuilder.ReplaceFinalBankSampleFromWave(bankPath, sampleIndex, editedWavPath,
+                    bankPath, expectedSampleName: sampleName, packagePaths: packages);
+                SoundplorerWPF.ReloadPublishedBanks(bankPath);
+                if (packages.Length == 0)
+                {
+                    MessageBox.Show(Window.GetWindow(this),
+                        $"Replaced sample {result.SampleIndex}: {result.SampleName}\n\n" +
+                        "No packages were refreshed. For any packages using this ISB, use ISACT > Refresh streaming metadata.",
+                        "ISACT sample replaced", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                return true;
+            }
+            finally
+            {
+                HostingControl.IsBusy = false;
+            }
         }
 
         #endregion

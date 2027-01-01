@@ -26,6 +26,8 @@
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:WwiseMenuItemVisibilityConverter x:Key="WwiseMenuItemVisibilityConverter"/>
         <ContextMenu x:Key="EntryContextMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Edit in Audio Editor" ToolTip="Open this audio entry in the built-in waveform Audio Editor" Click="EditInAudioEditor_Clicked"/>
+            <Separator/>
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" ToolTip="Open this WwiseStream in Package Editor" Click="OpenInPackageEditor_Clicked"
                       Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseStream'}"/>
             <MenuItem Header="Export ISACT entry as wave" ToolTip="Exports the ISACT entry data to playable wave file" Click="ExtractISACTAsWave_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='ISACTFileEntry'}"/>
@@ -105,6 +107,10 @@
                                   ToolTip="Convert WAV, MP3, FLAC, M4A (AAC or ALAC), AAC, WMA, Ogg Vorbis and AIFF files into the Converted subfolder."/>
                     </MenuItem>
                     <MenuItem Header="_Options" Padding="4">
+                        <MenuItem x:Name="ApplyBankEffects_MenuItem" Header="Apply bank effects (FX)" IsCheckable="True"
+                                  IsChecked="{Binding ApplyBankEffects, ElementName=soundPanel, Mode=TwoWay}"
+                                  ToolTip="Apply Wwise/ISACT bank effects during playback and Audio Editor WAV export"/>
+                        <Separator/>
                         <MenuItem Name="ReverseEndianDisplayOfIDs_MenuItem" Header="Reverse endianness of displayed ID's" Click="ReverseEndiannessOfIDs_Clicked" IsChecked="{Binding Path=(settings:Settings.Soundplorer_ReverseIDDisplayEndianness), Mode=TwoWay}"/>
                         <MenuItem Name="AutoplayEntryOnSelection_MenuItem" Header="Auto-play audio entries on selection" Click="AutoplayEntryOnSelection_MenuItem_Clicked" IsChecked="{Binding Path=(settings:Settings.Soundplorer_AutoplayEntriesOnSelection), Mode=TwoWay}" />
                         <MenuItem Name="RebuildWwiseBankToFile_MenuItem" Header="Debugging: Rebuild wwisebank to file" Click="DebugWriteBankToFileRebuild_Clicked" />

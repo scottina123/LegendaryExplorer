@@ -116,6 +116,11 @@ namespace LegendaryExplorer.Tools.Soundplorer
 
         private bool ExportIsSelected() => SoundExports_ListBox.SelectedItem is SoundplorerExport;
 
+        private void EditInAudioEditor_Clicked(object sender, RoutedEventArgs e)
+        {
+            soundPanel.OpenAudioEditorTab();
+        }
+
         private void OpenInPackageEditor_Clicked(object sender, RoutedEventArgs e)
         {
             if (sender is MenuItem { DataContext: SoundplorerExport stream } && stream.Export.ClassName == "WwiseStream")

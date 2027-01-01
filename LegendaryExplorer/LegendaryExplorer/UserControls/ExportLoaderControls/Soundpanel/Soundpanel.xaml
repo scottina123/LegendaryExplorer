@@ -14,6 +14,7 @@
              xmlns:audio="clr-namespace:LegendaryExplorer.Audio"
              xmlns:isact="clr-namespace:LegendaryExplorerCore.Sound.ISACT;assembly=LegendaryExplorerCore"
              xmlns:soundpanel="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel"
+             xmlns:audioEditor="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor"
              xmlns:wwiserEnums="clr-namespace:ME3Tweaks.Wwiser.Model.Hierarchy.Enums;assembly=ME3Tweaks.Wwiser"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="400"
@@ -32,7 +33,7 @@
         <converters:EntryTypeBooleanConverter x:Key="EntryTypeBooleanConverter"/>
     </UserControl.Resources>
     <DockPanel>
-        <Grid DockPanel.Dock="Bottom">
+        <Grid x:Name="BottomPlayerBarGrid" DockPanel.Dock="Bottom">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="48"/>
@@ -142,8 +143,8 @@
                 </StackPanel>
             </Grid>
         </Grid>
-        <TabControl Name="SoundPanel_TabsControl" Visibility="{Binding MiniPlayerMode, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}">
-            <TabItem Header="Player" Name="SoundPanel_PlayerTab">
+        <TabControl x:Name="SoundPanel_TabsControl" SelectionChanged="SoundPanel_TabsControl_SelectionChanged" Visibility="{Binding MiniPlayerMode, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}">
+            <TabItem Header="Player" x:Name="SoundPanel_PlayerTab">
                 <DockPanel Margin="0,0,0,8" x:Name="SoundPanel_PlayerTabGrid">
                     <ItemsControl x:Name="WwiseNavigationItemsControl"
                                   DockPanel.Dock="Top"
@@ -201,7 +202,7 @@
                     </ListBox>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="HIRCs" IsEnabled="{Binding CanEditBank}">
+            <TabItem Header="HIRCs" x:Name="SoundPanel_HircsTab" IsEnabled="{Binding CanEditBank}">
                 <DockPanel LastChildFill="True">
                     <ToolBar ToolBarTray.IsLocked="True" DockPanel.Dock="Top">
                         <Button Command="{Binding CommitCommand}" Content="Commit" ToolTip="Commit changes to this Wwisebank file back to the export" VerticalAlignment="Stretch" Padding="7,0">
@@ -302,6 +303,10 @@
                                                    WwiseBinaryScanner="{Binding WwiseBankScans, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type soundpanel:Soundpanel}}}" />
                     </Grid>
                 </DockPanel>
+            </TabItem>
+            <TabItem Header="Audio Editor" x:Name="SoundPanel_AudioEditorTab"
+                     Visibility="{Binding ShowAudioEditorTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                <audioEditor:AudioEditorControl x:Name="AudioEditorView"/>
             </TabItem>
         </TabControl>
     </DockPanel>
