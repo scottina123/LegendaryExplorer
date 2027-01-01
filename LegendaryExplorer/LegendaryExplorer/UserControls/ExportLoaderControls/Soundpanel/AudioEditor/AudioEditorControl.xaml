@@ -251,6 +251,15 @@
                         <MenuItem Header="1.5x (Much Faster)" Click="QuickSpeedMenu_Click" Tag="1.5"/>
                         <MenuItem Header="2.0x (Double Speed)" Click="QuickSpeedMenu_Click" Tag="2.0"/>
                     </MenuItem>
+                    <MenuItem x:Name="CtxPitchMenuItem" Header="Pitch">
+                        <MenuItem Header="-6 semitones (Much Lower)" Click="QuickPitchMenu_Click" Tag="-6"/>
+                        <MenuItem Header="-3 semitones (Lower)" Click="QuickPitchMenu_Click" Tag="-3"/>
+                        <MenuItem Header="-1 semitone (Slightly Lower)" Click="QuickPitchMenu_Click" Tag="-1"/>
+                        <Separator/>
+                        <MenuItem Header="+1 semitone (Slightly Higher)" Click="QuickPitchMenu_Click" Tag="1"/>
+                        <MenuItem Header="+3 semitones (Higher)" Click="QuickPitchMenu_Click" Tag="3"/>
+                        <MenuItem Header="+6 semitones (Much Higher)" Click="QuickPitchMenu_Click" Tag="6"/>
+                    </MenuItem>
                     <MenuItem x:Name="CtxNormalizeItem" Header="Normalize (-1.0 dB)" Click="NormalizeDefault_Click"/>
                     <Separator/>
                     <MenuItem Header="Select All" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
@@ -459,6 +468,58 @@
                             <TextBlock x:Name="SpeedPreviewDurationText" FontSize="10.5" VerticalAlignment="Center"
                                        Foreground="{DynamicResource SecondaryTextBrush}"/>
                             <Button DockPanel.Dock="Right" Content="Apply Speed" Padding="10,3" Click="ApplyCustomSpeed_Click"/>
+                        </DockPanel>
+                    </StackPanel>
+                </lexui:DropDownButton.DropDownContent>
+            </lexui:DropDownButton>
+
+            <lexui:DropDownButton x:Name="PitchDropDown" Content="Pitch"
+                                  Style="{StaticResource ActionDropDownStyle}"
+                                  CloseOnFocusLoss="False" IsEnabled="{Binding HasAudio}"
+                                  ToolTip="Shift pitch up or down in semitones for the selected region (or entire track)">
+                <lexui:DropDownButton.DropDownContent>
+                    <StackPanel Margin="8" Width="255">
+                        <TextBlock Text="Adjust Pitch (Semitones)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding VolumeScopeText}" FontSize="10.5" Margin="0,0,0,6"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <TextBlock Text="Lower pitch:" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <WrapPanel Margin="0,0,0,5">
+                            <Button Content="-6 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="-6"/>
+                            <Button Content="-4 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="-4"/>
+                            <Button Content="-2 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="-2"/>
+                            <Button Content="-1 st" Padding="6,2" Margin="0,0,0,4" Click="QuickPitch_Click" Tag="-1"/>
+                        </WrapPanel>
+                        <TextBlock Text="Raise pitch:" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="+1 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="1"/>
+                            <Button Content="+2 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="2"/>
+                            <Button Content="+4 st" Padding="6,2" Margin="0,0,4,4" Click="QuickPitch_Click" Tag="4"/>
+                            <Button Content="+6 st" Padding="6,2" Margin="0,0,0,4" Click="QuickPitch_Click" Tag="6"/>
+                        </WrapPanel>
+                        <TextBlock Text="Custom semitones (-12 to +12):" FontSize="10.5" Margin="0,0,0,3"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="74"/>
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="PitchSemitonesSlider" Minimum="-12" Maximum="12" Value="0"
+                                    TickFrequency="1" IsSnapToTickEnabled="False" VerticalAlignment="Center"
+                                    Margin="0,0,6,0" ValueChanged="PitchSemitonesSlider_ValueChanged"/>
+                            <lexui:DoubleUpDown x:Name="PitchSemitonesUpDown" Grid.Column="1"
+                                                Value="0.0" Minimum="-12" Maximum="12" Increment="0.5" FormatString="F1"
+                                                ValueChanged="PitchSemitonesUpDown_ValueChanged"/>
+                        </Grid>
+                        <CheckBox x:Name="PreserveDurationCheckBox" Content="Preserve duration (keep timing)"
+                                  IsChecked="True" Margin="0,0,0,8" FontSize="11"
+                                  Checked="PreserveDurationCheckBox_Changed" Unchecked="PreserveDurationCheckBox_Changed"
+                                  ToolTip="Keep original length and dialogue timing; uncheck for classic varispeed pitch shift"/>
+                        <DockPanel>
+                            <TextBlock x:Name="PitchPreviewText" FontSize="10.5" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+                            <Button DockPanel.Dock="Right" Content="Apply Pitch" Padding="10,3" Click="ApplyCustomPitch_Click"/>
                         </DockPanel>
                     </StackPanel>
                 </lexui:DropDownButton.DropDownContent>

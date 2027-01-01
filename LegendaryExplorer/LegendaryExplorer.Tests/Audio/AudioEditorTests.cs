@@ -326,6 +326,49 @@ public class AudioEditorTests
     }
 
     [TestMethod]
+    public void ShiftPitchPreservesDurationAndShiftsFrequencyAndSupportsVarispeedUndo()
+    {
+        // 1.0s 440 Hz mono tone at 24 kHz
+        var buf = CreateSineBuffer(1.0, sampleRate: 24000, channels: 1, amplitude: 0.5f, freqHz: 440.0);
+        var session = new AudioEditorSession();
+        session.Load(buf);
+
+        // Shift selection [6000, 18000) (0.5s) up +12 semitones (1 octave -> ~880 Hz) while preserving duration
+        session.SetSelectionFrames(6000, 18000);
+        Assert.IsTrue(session.ShiftPitch(12.0, preserveDuration: true));
+        Assert.AreEqual(24000, session.CurrentBuffer.FrameCount);
+        Assert.AreEqual(6000, session.SelectionStartFrame);
+        Assert.AreEqual(18000, session.SelectionEndFrame);
+        Assert.IsTrue(session.UndoDescription.Contains("+12 st"));
+
+        // Verify approximate zero-crossing frequency in shifted region doubled (~880 Hz vs original ~440 Hz)
+        static double EstimateHz(float[] samples, int start, int end, int sampleRate)
+        {
+            int crossings = 0;
+            for (int i = start + 1; i < end; i++)
+            {
+                if (samples[i - 1] <= 0f && samples[i] > 0f) crossings++;
+            }
+            return crossings / ((double)(end - start) / sampleRate);
+        }
+
+        double beforeHz = EstimateHz(session.CurrentBuffer.Samples, 500, 5500, 24000);
+        double shiftedHz = EstimateHz(session.CurrentBuffer.Samples, 7000, 17000, 24000);
+        Assert.AreEqual(440.0, beforeHz, 15.0);
+        Assert.AreEqual(880.0, shiftedHz, 40.0);
+
+        // Shift down -12 semitones with varispeed (preserveDuration: false) -> doubles region length from 12000 to 24000 frames
+        Assert.IsTrue(session.ShiftPitch(-12.0, preserveDuration: false));
+        Assert.AreEqual(36000, session.CurrentBuffer.FrameCount);
+        Assert.AreEqual(6000, session.SelectionStartFrame);
+        Assert.AreEqual(30000, session.SelectionEndFrame);
+
+        // Undo restores 24000 frames
+        Assert.IsTrue(session.Undo());
+        Assert.AreEqual(24000, session.CurrentBuffer.FrameCount);
+    }
+
+    [TestMethod]
     public void SoundpanelAndAudioEditorControlLoadInWpfWithoutErrors()
     {
         WpfTestDispatcher.Run(() =>

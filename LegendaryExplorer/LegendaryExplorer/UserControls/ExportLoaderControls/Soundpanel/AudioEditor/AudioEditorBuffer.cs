@@ -376,6 +376,37 @@ public sealed class AudioEditorBuffer
         return new AudioEditorBuffer(output, SampleRate, Channels);
     }
 
+    /// <summary>
+    /// Shifts pitch of the specified frame range by <paramref name="semitones"/> (-12 to +12).
+    /// When <paramref name="preserveDuration"/> is true, time-stretches via WSOLA before cubic resampling
+    /// so the region keeps its exact duration and dialogue timing.
+    /// </summary>
+    public AudioEditorBuffer ShiftPitch(int startFrame, int endFrame, double semitones, bool preserveDuration = true)
+    {
+        if (double.IsNaN(semitones) || double.IsInfinity(semitones))
+            throw new ArgumentOutOfRangeException(nameof(semitones));
+
+        double clampedSemitones = Math.Clamp(semitones, -12.0, 12.0);
+        (int start, int end) = ClampRange(startFrame, endFrame);
+        int regionFrames = end - start;
+        if (regionFrames <= 1 || Math.Abs(clampedSemitones) < 1e-3) return this;
+
+        double pitchFactor = Math.Pow(2.0, clampedSemitones / 12.0);
+        if (!preserveDuration)
+        {
+            return ChangeSpeed(start, end, pitchFactor, preservePitch: false);
+        }
+
+        var region = ExtractRange(start, end);
+        int stretchedFrames = Math.Max(2, (int)Math.Round(regionFrames * pitchFactor));
+        float[] stretched = TimeStretchWsola(region.Samples, regionFrames, stretchedFrames, SampleRate, Channels);
+        float[] shifted = ResampleCubic(stretched, stretchedFrames, regionFrames, Channels);
+
+        var output = (float[])Samples.Clone();
+        Buffer.BlockCopy(shifted, 0, output, start * Channels * sizeof(float), shifted.Length * sizeof(float));
+        return new AudioEditorBuffer(output, SampleRate, Channels);
+    }
+
     private static float[] ResampleCubic(float[] input, int inputFrames, int outputFrames, int channels)
     {
         var output = new float[outputFrames * channels];

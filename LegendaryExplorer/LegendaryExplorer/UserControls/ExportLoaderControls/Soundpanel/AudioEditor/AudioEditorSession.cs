@@ -494,6 +494,45 @@ public sealed class AudioEditorSession
         return true;
     }
 
+    public bool ShiftPitch(double semitones, bool preserveDuration = true)
+    {
+        if (!HasAudio || CurrentBuffer.FrameCount <= 1) return false;
+        double clamped = Math.Clamp(semitones, -12.0, 12.0);
+        if (Math.Abs(clamped) < 0.01) return false;
+
+        (int start, int end) = GetTargetRange();
+        int oldRegionFrames = end - start;
+        if (oldRegionFrames <= 1) return false;
+
+        bool hadSelection = HasSelection;
+        string sign = clamped > 0 ? "+" : string.Empty;
+        string modeSuffix = preserveDuration ? string.Empty : " (varispeed)";
+        PushUndo($"Pitch {sign}{clamped:0.#} st{modeSuffix}");
+
+        int oldTotalFrames = CurrentBuffer.FrameCount;
+        CurrentBuffer = CurrentBuffer.ShiftPitch(start, end, clamped, preserveDuration);
+
+        if (!preserveDuration)
+        {
+            int newRegionFrames = CurrentBuffer.FrameCount - (oldTotalFrames - oldRegionFrames);
+            AdjustSplitsAfterSpeedChange(start, end, newRegionFrames);
+            if (hadSelection)
+            {
+                SelectionStartFrame = start;
+                SelectionEndFrame = Math.Clamp(start + newRegionFrames, start, CurrentBuffer.FrameCount);
+                PlayheadFrame = SelectionStartFrame;
+            }
+            else
+            {
+                double pitchFactor = Math.Pow(2.0, clamped / 12.0);
+                PlayheadFrame = Math.Clamp((int)Math.Round(PlayheadFrame / pitchFactor), 0, CurrentBuffer.FrameCount);
+            }
+        }
+
+        StateChanged?.Invoke();
+        return true;
+    }
+
     public bool AddSplit(int frame)
     {
         if (!HasAudio) return false;

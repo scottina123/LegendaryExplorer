@@ -62,6 +62,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
     private AfcNameValidationResult _afcValidation;
     private bool _syncingGainControls;
     private bool _syncingSpeedControls;
+    private bool _syncingPitchControls;
     private bool _syncingScrollBar;
     private bool _isMuted;
     private float _preMuteVolume = 0.75f;
@@ -526,6 +527,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
         RefreshAllUiState(resetView: false);
         UpdateGainPreviewText();
         UpdateSpeedPreviewText();
+        UpdatePitchPreviewText();
     }
 
     private void OnWaveformPlayheadRequested(int frame)
@@ -1073,6 +1075,99 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
         _session.ChangeSpeed(factor, preservePitch);
     }
 
+    private void QuickPitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } &&
+            double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double semitones))
+        {
+            PitchDropDown.IsOpen = false;
+            ApplyPitchChange(semitones);
+        }
+    }
+
+    private void QuickPitchMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string tag } &&
+            double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double semitones))
+        {
+            ApplyPitchChange(semitones);
+        }
+    }
+
+    private void PitchSemitonesSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingPitchControls || PitchSemitonesUpDown == null) return;
+        _syncingPitchControls = true;
+        try
+        {
+            PitchSemitonesUpDown.Value = Math.Round(e.NewValue, 1);
+            UpdatePitchPreviewText();
+        }
+        finally
+        {
+            _syncingPitchControls = false;
+        }
+    }
+
+    private void PitchSemitonesUpDown_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (_syncingPitchControls || PitchSemitonesSlider == null) return;
+        _syncingPitchControls = true;
+        try
+        {
+            double val = PitchSemitonesUpDown.Value ?? 0.0;
+            PitchSemitonesSlider.Value = Math.Clamp(val, PitchSemitonesSlider.Minimum, PitchSemitonesSlider.Maximum);
+            UpdatePitchPreviewText();
+        }
+        finally
+        {
+            _syncingPitchControls = false;
+        }
+    }
+
+    private void PreserveDurationCheckBox_Changed(object sender, RoutedEventArgs e) => UpdatePitchPreviewText();
+
+    private void UpdatePitchPreviewText()
+    {
+        if (PitchPreviewText == null) return;
+        if (!_session.HasAudio)
+        {
+            PitchPreviewText.Text = string.Empty;
+            return;
+        }
+        double semitones = Math.Clamp(PitchSemitonesUpDown?.Value ?? 0.0, -12.0, 12.0);
+        double factor = Math.Pow(2.0, semitones / 12.0);
+        string sign = semitones > 0 ? "+" : string.Empty;
+        bool preserveDuration = PreserveDurationCheckBox?.IsChecked ?? true;
+        if (preserveDuration)
+        {
+            PitchPreviewText.Text = $"{sign}{semitones:0.#} st ({factor:0.00}x pitch)";
+        }
+        else
+        {
+            int start = _session.HasSelection ? _session.SelectionStartFrame : 0;
+            int end = _session.HasSelection ? _session.SelectionEndFrame : _session.CurrentBuffer.FrameCount;
+            double currentSec = _session.CurrentBuffer.FrameToSeconds(end - start);
+            double newSec = currentSec / factor;
+            PitchPreviewText.Text = $"{sign}{semitones:0.#} st ({currentSec:0.00}s → {newSec:0.00}s)";
+        }
+    }
+
+    private void ApplyCustomPitch_Click(object sender, RoutedEventArgs e)
+    {
+        double semitones = PitchSemitonesUpDown.Value ?? 0.0;
+        PitchDropDown.IsOpen = false;
+        ApplyPitchChange(semitones);
+    }
+
+    private void ApplyPitchChange(double semitones)
+    {
+        if (Math.Abs(semitones) < 0.01) return;
+        bool preserveDuration = PreserveDurationCheckBox?.IsChecked ?? true;
+        StopBeforeMutation();
+        _session.ShiftPitch(semitones, preserveDuration);
+    }
+
     private void Undo_Click(object sender, RoutedEventArgs e)
     {
         StopBeforeMutation();
@@ -1292,6 +1387,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
         CtxFadeInItem.IsEnabled = HasAudio;
         CtxFadeOutItem.IsEnabled = HasAudio;
         CtxSpeedMenuItem.IsEnabled = HasAudio;
+        CtxPitchMenuItem.IsEnabled = HasAudio;
         CtxNormalizeItem.IsEnabled = HasAudio;
         CtxZoomSelItem.IsEnabled = HasSelection;
         CtxFitAllItem.IsEnabled = IsZoomedIn;
