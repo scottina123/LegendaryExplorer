@@ -457,7 +457,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             set => SetProperty(ref _selectedLiveVectorParameter, value);
         }
 
-        public bool ShowLiveMaterialEditor => !IsMorphEditorMode && RenderGameShader && LiveMaterials.Count > 0;
+        public bool ShowLiveMaterialEditor => !IsMorphEditorMode && !ShowSocketEditorPanel && RenderGameShader && LiveMaterials.Count > 0;
 
         /// <summary>
         /// True for the dedicated BioMorphFace editor. Its in-game shader is enabled by default.
@@ -557,6 +557,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 RenderSkeleton();
             }
+            RenderSocketsOverlay();
         }
 
         private void RenderSkeleton()
@@ -733,7 +734,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool IsSkeletalMesh
         {
             get => _isSkeletalMesh;
-            set => SetProperty(ref _isSkeletalMesh, value);
+            set
+            {
+                if (SetProperty(ref _isSkeletalMesh, value))
+                {
+                    OnPropertyChanged(nameof(ShowSocketEditorToggle));
+                    if (!value && IsSocketEditorMode)
+                    {
+                        IsSocketEditorMode = false;
+                    }
+                    OnPropertyChanged(nameof(ShowSocketEditorPanel));
+                    OnPropertyChanged(nameof(ShowLiveMaterialEditor));
+                }
+            }
         }
 
         private bool _isBrush;
@@ -860,12 +873,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             LoadCommands();
             if (isMorphEditorMode) InitializeMorphHistory();
             InitializeComponent();
-            MeshContext = new MeshRenderContext
+            var levelContext = new Tools.LevelEditor.LevelEditorRenderContext(readOnly: false)
             {
                 // Meshplorer and Morph Editor need Unreal color textures decoded to linear and
                 // their lit output encoded for display. Shared scene tools remain opted out.
-                UseSrgbColorManagement = true
+                UseSrgbColorManagement = true,
+                PlaysUnactivatedCurves = true
             };
+            levelContext.Camera.FirstPerson = _firstperson;
+            InitializeSocketEditorContext(levelContext);
+            MeshContext = levelContext;
             if (IsMorphEditorMode)
             {
                 ApplyMorphLightingPreset();
@@ -966,9 +983,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public override void LoadExport(ExportEntry exportEntry)
         {
             PendingLiveMaterialSelectionName ??= SelectedLiveMaterial?.SourceEntry?.ObjectName.Instanced;
+            bool preserveSocketEditorMode = IsSocketEditorMode && exportEntry != null && ReferenceEquals(exportEntry, CurrentLoadedExport);
+            int? preservedSocketUIndex = preserveSocketEditorMode ? SelectedSocket?.SocketExport?.UIndex : null;
             UnloadExport();
             if (exportEntry == null)
                 return;
+            if (preserveSocketEditorMode)
+            {
+                _pendingRestoreSocketEditorMode = true;
+                _pendingSelectedSocketUIndex = preservedSocketUIndex;
+            }
 
             if (exportEntry.ClassName is "StaticMeshComponent")
             {
@@ -1118,6 +1142,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
                 if (prevTask.Result is { } load)
                 {
+                    if (!IsMorphEditorMode && load.MeshObject is SkeletalMesh loadedSkeletalMesh)
+                    {
+                        LoadSocketsForSkeletalMesh(loadedSkeletalMesh);
+                    }
+
                     void LoadPreviewAction()
                     {
                         if (_disposed || loadGeneration != _loadGeneration || !ReferenceEquals(CurrentLoadedExport, requestedExport))
@@ -1744,6 +1773,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void SceneViewer_PreviewMouseDownForMaterialPicking(object sender, MouseButtonEventArgs e)
         {
+            if (IsSocketEditorMode)
+            {
+                MaterialPickMouseDownPosition = null;
+                return;
+            }
             if (e.ChangedButton == MouseButton.Left
                 && (ShowMorphEditorPanel && HasMorphEditorData || !IsMorphEditorMode && RenderGameShader && GameShaderPreview is not null))
             {
@@ -2411,6 +2445,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GameShaderPreview?.Dispose();
             GameShaderPreview = null;
             MaterialPickMouseDownPosition = null;
+            UnloadSocketEditor();
             ClearLiveMaterialEditor();
             UnloadMorphEditor();
             if (_loadingShaders)
@@ -2427,7 +2462,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (CurrentLoadedExport != null)
             {
-                var elhw = new ExportLoaderHostedWindow(new MeshRenderer(), CurrentLoadedExport)
+                var elhw = new ExportLoaderHostedWindow(new MeshRenderer { AllowSocketEditing = AllowSocketEditing }, CurrentLoadedExport)
                 {
                     Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
                 };
@@ -2464,6 +2499,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GameShaderPreview = null;
             ClearLiveMaterialEditor();
             UnloadMorphEditor();
+            DisposeSocketEditorContext();
             if (SceneViewer is { Context: not null })
             {
                 SceneViewer.RemoveHandler(Mouse.PreviewMouseDownEvent,
@@ -2536,6 +2572,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (e.OriginalSource is TextBoxBase or PasswordBox
                 || Keyboard.FocusedElement is TextBoxBase or PasswordBox
                 || Keyboard.FocusedElement is ComboBox { IsEditable: true })
+            {
+                return;
+            }
+
+            if (HandleSocketEditorKeyDown(e))
             {
                 return;
             }

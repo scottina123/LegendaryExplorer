@@ -361,7 +361,7 @@ public class Widget : UIElement
     {
         float scale = GetScale(context, origin);
 
-        Vector3 camPos = context.Camera.Position;
+        Vector3 camPos = context.Camera.EyePosition;
         Vector3 camDir;
         if (UseLocalCoords)
         {
@@ -560,7 +560,7 @@ public class Widget : UIElement
                 EWidgetAxis.Z => _dragStartLocalRotation.Z.AsVector3(),
                 _ => Vector3.Zero
             };
-            if (Vector3.Dot(rotAxis, context.Camera.Position - _dragStartPivotOrigin) < 0)
+            if (Vector3.Dot(rotAxis, context.Camera.EyePosition - _dragStartPivotOrigin) < 0)
             {
                 theta = -theta;
             }
@@ -670,6 +670,11 @@ public class Widget : UIElement
     /// Wired by LevelEditor to push undo actions.
     /// </summary>
     public Action<IReadOnlyList<(ActorProxy Actor, TransformSnapshot Before, TransformSnapshot After)>> OnDragComplete;
+
+    /// <summary>
+    /// Called whenever any drag ends (completed or cancelled), including for non-actor targets.
+    /// </summary>
+    public Action<DragEndReason> OnAnyDragEnded;
 
     /// <summary>
     /// Starts duplicating the editable actors an Alt+translation drag is on, when the drag first moves them: returns the group duplication,
@@ -849,11 +854,13 @@ public class Widget : UIElement
                 if (changed.Count > 0) OnDragComplete?.Invoke(changed);
             }
         }
+        bool wasDragging = IsDragging;
         IsDragging = false;
         IsGamepadDrag = false;
         duplicateArmed = false;
         duplicateSources = null;
         duplicatePrevPivot = null;
         _dragStartSnapshots = [];
+        if (wasDragging) OnAnyDragEnded?.Invoke(reason);
     }
 }

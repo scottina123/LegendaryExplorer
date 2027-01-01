@@ -132,6 +132,10 @@
                                           Visibility="{Binding IsStaticMesh, Converter={StaticResource BoolToVisibilityConverter}}"  VerticalAlignment="Center" Margin="2,0"/>
                                 <CheckBox Name="Skeleton_Checkbox" IsChecked="{Binding ShowSkeleton}" Content="Skeleton"
                                           Visibility="{Binding IsSkeletalMesh, Converter={StaticResource BoolToVisibilityConverter}}"  VerticalAlignment="Center" Margin="2,0"/>
+                                <CheckBox x:Name="EditSockets_Checkbox" IsChecked="{Binding IsSocketEditorMode}" Content="Edit Sockets"
+                                          Visibility="{Binding ShowSocketEditorToggle, Converter={StaticResource BoolToVisibilityConverter}}"
+                                          VerticalAlignment="Center" Margin="6,0,2,0"
+                                          ToolTip="Edit SkeletalMeshSockets interactively in the 3D viewport (1: Move, 2: Rotate, 3: Scale, Space: Cycle, F: Focus)"/>
                                 <CheckBox IsChecked="{Binding HideMorphHair}" Content="Hide hair"
                                           Visibility="{Binding IsMorphEditorMode, Converter={StaticResource BoolToVisibilityConverter}}" VerticalAlignment="Center" Margin="2,0"
                                           ToolTip="Hide the m_oHairMesh preview"/>
@@ -627,6 +631,289 @@
                                 </DockPanel>
                             </TabItem>
                         </TabControl>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="SocketEditorPanel" DockPanel.Dock="Right" Width="340" Padding="7" BorderThickness="1,0,0,0"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                        Visibility="{Binding ShowSocketEditorPanel, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="Socket Editor" FontWeight="Bold" FontSize="15"/>
+                            <TextBlock Text="{Binding SocketEditorHeaderSubtitle}" Opacity="0.75" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                            <TextBlock Text="Drag the viewport gizmo to move, rotate, or scale the selected socket. Click any socket marker to select it."
+                                       TextWrapping="Wrap" FontSize="11" Opacity="0.72" Margin="0,0,0,6"/>
+
+                            <Border Padding="5" Margin="0,0,0,6" BorderThickness="1"
+                                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <RadioButton Content="Move (1)" GroupName="SocketGizmoMode" IsChecked="{Binding IsSocketTranslateMode}" Margin="0,0,10,0"
+                                                     ToolTip="Translate socket relative to its parent bone (shortcut: 1)"/>
+                                        <RadioButton Content="Rotate (2)" GroupName="SocketGizmoMode" IsChecked="{Binding IsSocketRotateMode}" Margin="0,0,10,0"
+                                                     ToolTip="Rotate socket relative to its parent bone (shortcut: 2)"/>
+                                        <RadioButton Content="Scale (3)" GroupName="SocketGizmoMode" IsChecked="{Binding IsSocketScaleMode}"
+                                                     ToolTip="Scale socket (shortcut: 3)"/>
+                                    </StackPanel>
+                                    <WrapPanel>
+                                        <CheckBox Content="Local gizmo" IsChecked="{Binding UseLocalSocketGizmo}" Margin="0,0,10,0"
+                                                  ToolTip="Align the gizmo to the socket's orientation instead of mesh world axes"/>
+                                        <CheckBox Content="Labels" IsChecked="{Binding ShowSocketLabels}" Margin="0,0,10,0"
+                                                  ToolTip="Show socket name labels in the viewport"/>
+                                        <CheckBox Content="Snap" IsChecked="{Binding SocketSnapEnabled}"
+                                                  ToolTip="Snap drag increments (1 unit, 5 degrees, 10% scale)"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <WrapPanel Margin="0,0,0,4">
+                                <Button x:Name="AddSocketButton" Content="+ Add" Padding="7,2" Margin="0,0,4,4"
+                                        Click="AddSocket_Click" ToolTip="Create a new SkeletalMeshSocket on this mesh"/>
+                                <Button x:Name="DuplicateSocketButton" Content="Duplicate" Padding="7,2" Margin="0,0,4,4"
+                                        IsEnabled="{Binding HasSelectedSocket}" Click="DuplicateSocket_Click"
+                                        ToolTip="Duplicate the selected socket"/>
+                                <Button x:Name="DeleteSocketButton" Content="Delete" Padding="7,2" Margin="0,0,4,4"
+                                        IsEnabled="{Binding HasSelectedSocket}" Click="DeleteSocket_Click"
+                                        ToolTip="Remove the selected socket from this mesh"/>
+                                <Button x:Name="FocusSocketButton" Content="Focus (F)" Padding="7,2" Margin="0,0,0,4"
+                                        IsEnabled="{Binding HasSelectedSocket}" Click="FocusSocket_Click"
+                                        ToolTip="Center the viewport camera on the selected socket (shortcut: F)"/>
+                            </WrapPanel>
+
+                            <ListBox x:Name="SocketListBox" MaxHeight="150" Margin="0,0,0,6"
+                                     ItemsSource="{Binding Sockets}"
+                                     SelectedItem="{Binding SelectedSocket, Mode=TwoWay}"
+                                     MouseDoubleClick="SocketListBox_MouseDoubleClick"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="2,2">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding ExportSummary}" Opacity="0.6" FontSize="11"
+                                                       VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding DisplayLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding BoneSummary}" FontSize="11" TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Opacity" Value="0.75"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsBoneMissing}" Value="True">
+                                                                    <Setter Property="Foreground" Value="DarkOrange"/>
+                                                                    <Setter Property="Opacity" Value="1"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+
+                        <TextBlock DockPanel.Dock="Bottom" Margin="0,6,0,0" FontSize="11" Opacity="0.72" TextWrapping="Wrap"
+                                   Text="Edits update the SkeletalMeshSocket export in memory immediately. Save the package (Ctrl+S) to write changes to disk."/>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Visibility="{Binding HasSelectedSocket, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="Socket Name" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SocketNameTextBox"
+                                             Text="{Binding SelectedSocket.SocketNameText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             KeyDown="SocketNameTextBox_KeyDown"
+                                             LostFocus="SocketNameTextBox_LostFocus"
+                                             ToolTip="SocketName on the SkeletalMeshSocket export. Press Enter or click Apply to commit."/>
+                                    <Button Grid.Column="1" Content="Apply" Padding="7,2" Margin="5,0,0,0"
+                                            Click="ApplySocketName_Click"/>
+                                </Grid>
+
+                                <TextBlock Text="Bone Name (mesh skeleton only)" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                <lexui:WatermarkTextBox x:Name="SocketBoneFilterTextBox" Margin="0,0,0,4"
+                                                       Watermark="Filter mesh bones..."
+                                                       Text="{Binding SocketBoneFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                <ComboBox x:Name="SocketBoneNameComboBox" Margin="0,0,0,4"
+                                          IsEditable="False" IsTextSearchEnabled="True"
+                                          ItemsSource="{Binding FilteredSocketMeshBoneNames}"
+                                          DisplayMemberPath="Instanced"
+                                          TextSearch.TextPath="Instanced"
+                                          SelectedItem="{Binding SelectedSocket.SelectedBoneName, Mode=TwoWay}"
+                                          ScrollViewer.CanContentScroll="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.VirtualizationMode="Recycling"
+                                          ToolTip="Only bones present in this mesh's RefSkeleton are listed.">
+                                    <ComboBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <VirtualizingStackPanel/>
+                                        </ItemsPanelTemplate>
+                                    </ComboBox.ItemsPanel>
+                                </ComboBox>
+                                <TextBlock Text="{Binding SelectedSocket.MissingBoneMessage}" Foreground="DarkOrange"
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"
+                                           Visibility="{Binding SelectedSocket.IsBoneMissing, Converter={StaticResource BoolToVisibilityConverter}}"/>
+
+                                <DockPanel Margin="0,4,0,2">
+                                    <Button DockPanel.Dock="Right" Content="Zero" Padding="6,1" FontSize="11"
+                                            Click="ZeroSocketLocation_Click" ToolTip="Reset RelativeLocation to (0, 0, 0)"/>
+                                    <TextBlock Text="Relative Location" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="X" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="1" Margin="0,0,5,0" Increment="0.5" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeLocationX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="2" Text="Y" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="3" Margin="0,0,5,0" Increment="0.5" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeLocationY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="4" Text="Z" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="5" Increment="0.5" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeLocationZ, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <StackPanel Margin="0,0,0,10">
+                                    <UniformGrid Rows="1" Columns="5" Margin="0,0,0,3">
+                                        <RadioButton Content="X" Tag="X" GroupName="SocketLocationScrubAxis" IsChecked="True"
+                                                     HorizontalContentAlignment="Center" Checked="SocketLocationScrubAxis_Checked"/>
+                                        <RadioButton Content="Y" Tag="Y" GroupName="SocketLocationScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketLocationScrubAxis_Checked"/>
+                                        <RadioButton Content="Z" Tag="Z" GroupName="SocketLocationScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketLocationScrubAxis_Checked"/>
+                                        <RadioButton Content="XY" Tag="XY" GroupName="SocketLocationScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketLocationScrubAxis_Checked"/>
+                                        <RadioButton Content="XYZ" Tag="XYZ" GroupName="SocketLocationScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketLocationScrubAxis_Checked"/>
+                                    </UniformGrid>
+                                    <Grid Height="24" ToolTip="Drag left or right to move the socket along the selected axes (Shift: faster, Ctrl: finer)">
+                                        <Border Height="8" CornerRadius="4" VerticalAlignment="Center"
+                                                Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                        <Border Width="2" Height="16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                Background="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" IsHitTestVisible="False"/>
+                                        <Thumb x:Name="SocketLocationScrubThumb" Width="24" Height="20" HorizontalAlignment="Center" Cursor="SizeWE"
+                                               DragStarted="SocketLocationScrubThumb_DragStarted"
+                                               DragDelta="SocketLocationScrubThumb_DragDelta"
+                                               DragCompleted="SocketLocationScrubThumb_DragCompleted"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <DockPanel Margin="0,0,0,2">
+                                    <Button DockPanel.Dock="Right" Content="Zero" Padding="6,1" FontSize="11"
+                                            Click="ZeroSocketRotation_Click" ToolTip="Reset RelativeRotation to (0, 0, 0)"/>
+                                    <TextBlock Text="Relative Rotation (degrees)" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="P" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="Pitch (degrees)"/>
+                                    <lexui:SingleUpDown Grid.Column="1" Margin="0,0,5,0" Increment="1" FormatString="0.##" ToolTip="Pitch (degrees)"
+                                                       Value="{Binding SelectedSocket.RelativeRotationPitchDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="2" Text="Y" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="Yaw (degrees)"/>
+                                    <lexui:SingleUpDown Grid.Column="3" Margin="0,0,5,0" Increment="1" FormatString="0.##" ToolTip="Yaw (degrees)"
+                                                       Value="{Binding SelectedSocket.RelativeRotationYawDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="4" Text="R" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="Roll (degrees)"/>
+                                    <lexui:SingleUpDown Grid.Column="5" Increment="1" FormatString="0.##" ToolTip="Roll (degrees)"
+                                                       Value="{Binding SelectedSocket.RelativeRotationRollDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <TextBlock Text="{Binding SelectedSocket.RelativeRotationUnrealText}" FontSize="10" Opacity="0.68" Margin="0,0,0,4"/>
+                                <StackPanel Margin="0,0,0,10">
+                                    <UniformGrid Rows="1" Columns="4" Margin="0,0,0,4">
+                                        <RadioButton Content="Pitch" Tag="Pitch" GroupName="SocketRotationDialAxis" IsChecked="True"
+                                                     HorizontalContentAlignment="Center" Checked="SocketRotationDialAxis_Checked"/>
+                                        <RadioButton Content="Yaw" Tag="Yaw" GroupName="SocketRotationDialAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketRotationDialAxis_Checked"/>
+                                        <RadioButton Content="Roll" Tag="Roll" GroupName="SocketRotationDialAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketRotationDialAxis_Checked"/>
+                                        <RadioButton Content="All" Tag="All" GroupName="SocketRotationDialAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketRotationDialAxis_Checked"/>
+                                    </UniformGrid>
+                                    <Grid x:Name="SocketRotationDial" Width="96" Height="96" HorizontalAlignment="Center" Cursor="Hand"
+                                          MouseLeftButtonDown="SocketRotationDial_MouseLeftButtonDown"
+                                          MouseMove="SocketRotationDial_MouseMove"
+                                          MouseLeftButtonUp="SocketRotationDial_MouseLeftButtonUp"
+                                          LostMouseCapture="SocketRotationDial_LostMouseCapture"
+                                          ToolTip="Drag around the circle to rotate the socket on the selected axis (Shift: faster, Ctrl: finer)">
+                                        <Ellipse Margin="4" StrokeThickness="4"
+                                                 Stroke="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                                                 Fill="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
+                                        <Line x:Name="SocketRotationDialIndicator" X1="48" Y1="48" X2="48" Y2="8" StrokeThickness="3"
+                                              Stroke="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" IsHitTestVisible="False">
+                                            <Line.RenderTransform>
+                                                <RotateTransform CenterX="48" CenterY="48"/>
+                                            </Line.RenderTransform>
+                                        </Line>
+                                        <Ellipse Width="9" Height="9"
+                                                 Fill="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" IsHitTestVisible="False"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <DockPanel Margin="0,0,0,2">
+                                    <Button DockPanel.Dock="Right" Content="Reset" Padding="6,1" FontSize="11"
+                                            Click="ResetSocketScale_Click" ToolTip="Reset RelativeScale to (1, 1, 1)"/>
+                                    <TextBlock Text="Relative Scale" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="X" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="1" Margin="0,0,5,0" Increment="0.05" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeScaleX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="2" Text="Y" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="3" Margin="0,0,5,0" Increment="0.05" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeScaleY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="4" Text="Z" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <lexui:SingleUpDown Grid.Column="5" Increment="0.05" FormatString="0.###"
+                                                       Value="{Binding SelectedSocket.RelativeScaleZ, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <StackPanel Margin="0,0,0,4">
+                                    <UniformGrid Rows="1" Columns="4" Margin="0,0,0,3">
+                                        <RadioButton Content="X" Tag="X" GroupName="SocketScaleScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketScaleScrubAxis_Checked"/>
+                                        <RadioButton Content="Y" Tag="Y" GroupName="SocketScaleScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketScaleScrubAxis_Checked"/>
+                                        <RadioButton Content="Z" Tag="Z" GroupName="SocketScaleScrubAxis"
+                                                     HorizontalContentAlignment="Center" Checked="SocketScaleScrubAxis_Checked"/>
+                                        <RadioButton Content="All" Tag="All" GroupName="SocketScaleScrubAxis" IsChecked="True"
+                                                     HorizontalContentAlignment="Center" Checked="SocketScaleScrubAxis_Checked"/>
+                                    </UniformGrid>
+                                    <Grid Height="24" ToolTip="Drag left or right to scale the socket along the selected axes (Shift: faster, Ctrl: finer)">
+                                        <Border Height="8" CornerRadius="4" VerticalAlignment="Center"
+                                                Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                        <Border Width="2" Height="16" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                Background="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" IsHitTestVisible="False"/>
+                                        <Thumb x:Name="SocketScaleScrubThumb" Width="24" Height="20" HorizontalAlignment="Center" Cursor="SizeWE"
+                                               DragStarted="SocketScaleScrubThumb_DragStarted"
+                                               DragDelta="SocketScaleScrubThumb_DragDelta"
+                                               DragCompleted="SocketScaleScrubThumb_DragCompleted"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
                     </DockPanel>
                 </Border>
                 <Border DockPanel.Dock="Right" Width="360" Padding="6" BorderThickness="1,0,0,0"

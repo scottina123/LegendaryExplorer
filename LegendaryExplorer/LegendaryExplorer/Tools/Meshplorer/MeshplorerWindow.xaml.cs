@@ -83,6 +83,7 @@ namespace LegendaryExplorer.Tools.Meshplorer
             LoadCommands();
             InitializeComponent();
             Mesh3DViewer.ShowLiveMaterialTintRandomizationControl = true;
+            Mesh3DViewer.AllowSocketEditing = true;
             Mesh3DViewer.IsBusyChanged += RendererIsBusyChanged;
             BinaryInterpreterTab_BinaryInterpreter.MaterialTextureChanged += (_, _) =>
             {
@@ -331,7 +332,22 @@ namespace LegendaryExplorer.Tools.Meshplorer
              && updates.Any(update => update.Change == PackageChange.ExportData && update.Index == currentExport.UIndex)
              && Mesh3DViewer.CanParse(currentExport))
             {
-                CurrentExport = currentExport;//trigger propertyset stuff
+                if (Mesh3DViewer.IsUpdatingMeshSocketsProperty)
+                {
+                    InterpreterTab_Interpreter.LoadExport(currentExport);
+                }
+                else
+                {
+                    CurrentExport = currentExport;//trigger propertyset stuff
+                }
+            }
+            else if (currentExport != null
+                     && Mesh3DViewer.IsSkeletalMesh
+                     && !Mesh3DViewer.IsWritingSocketExport
+                     && Mesh3DViewer.Sockets.Any(socket =>
+                         updates.Any(update => update.Change == PackageChange.ExportData && update.Index == socket.SocketExport.UIndex)))
+            {
+                Mesh3DViewer.RefreshSocketsFromPackage();
             }
 
             List<PackageUpdate> exportUpdates = updates.Where(upd => upd.Change.HasFlag(PackageChange.Export)).ToList();

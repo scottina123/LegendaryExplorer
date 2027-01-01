@@ -7572,7 +7572,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             ParticleModuleTab_ParticleModuleLoader = new ParticleModuleExportLoader();
             RegisterExportLoaderTab(ParticleModule_Tab, nameof(ParticleModuleTab_ParticleModuleLoader), ParticleModuleTab_ParticleModuleLoader);
 
-            MeshRendererTab_MeshRenderer = new MeshRenderer { ShowMeshTools = true };
+            MeshRendererTab_MeshRenderer = new MeshRenderer { ShowMeshTools = true, AllowSocketEditing = true };
             RegisterExportLoaderTab(MeshRenderer_Tab, nameof(MeshRendererTab_MeshRenderer), MeshRendererTab_MeshRenderer);
 
             BioStageTab_BioStageEditor = new BioStageEditor();

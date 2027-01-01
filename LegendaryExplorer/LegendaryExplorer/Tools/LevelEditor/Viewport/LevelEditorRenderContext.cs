@@ -487,6 +487,12 @@ public partial class LevelEditorRenderContext : MeshRenderContext
     /// <summary>Draw volumes' faces see-through in their color, as well as their outlines</summary>
     public bool SolidVolumes;
 
+    /// <summary>
+    /// When false, skips GPU hit-buffer reads on mouse down/move/up so viewports that embed this
+    /// context without active gizmos or hit proxies incur no hit-testing overhead.
+    /// </summary>
+    public bool HitTestingEnabled { get; set; } = true;
+
     private bool IsReadOnly;
 
     public LevelEditorRenderContext(bool readOnly = false) : base(sharePackages: !readOnly)
@@ -593,7 +599,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
             return true;
         }
 
-        if (HitBufferView is not null)
+        if (HitTestingEnabled && HitBufferView is not null)
         {
             IHitProxy selected = GetHitProxy(x, y);
 
@@ -695,7 +701,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
             base.MouseDown(button, x, y);
             return true;
         }
-        if (HitBufferView is not null)
+        if (HitTestingEnabled && HitBufferView is not null)
         {
             IHitProxy selected = GetHitProxy(x, y);
 
@@ -836,7 +842,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
             pickView = drawnView;
             return;
         }
-        if (HitBufferView is not null)
+        if (HitTestingEnabled && HitBufferView is not null)
         {
             IHitProxy selected = GetHitProxy(x, y);
 

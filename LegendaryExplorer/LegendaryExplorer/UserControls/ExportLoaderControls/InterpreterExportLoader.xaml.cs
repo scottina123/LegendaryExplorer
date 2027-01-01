@@ -2903,6 +2903,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     ApplyBioEvtSysTrackPropActionChoices(topLevelTree);
                     ApplyGestureAnimationPickerButtons(topLevelTree);
                     ApplySwitchCameraStageBoneChoices(topLevelTree);
+                    ApplyMeshBoneNameChoices(topLevelTree);
                     ApplyInterpTrackMoveShiftButton(topLevelTree);
                     MergeLinkedTrackRows(topLevelTree);
                     RestoreExpandedNodePaths(topLevelTree);
@@ -3069,6 +3070,40 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 cameraNameNode.InlineStageBoneNameToolTip = toolTip;
             }
         }
+
+        internal static void ApplyMeshBoneNameChoices(UPropertyTreeViewEntry topLevelTree, ExportEntry loadedExport = null)
+        {
+            if (topLevelTree is null)
+            {
+                return;
+            }
+
+            List<UPropertyTreeViewEntry> boneNameNodes = topLevelTree.FlattenTree()
+                .Where(SkeletalMeshBoneHelper.IsMeshBoneNameProperty)
+                .ToList();
+            if (boneNameNodes.Count == 0)
+            {
+                return;
+            }
+
+            ExportEntry targetExport = loadedExport ?? boneNameNodes[0].AttachedExport;
+            ExportEntry ownerMesh = SkeletalMeshBoneHelper.TryFindOwningSkeletalMesh(targetExport);
+            IReadOnlyList<NameReference> boneNames = SkeletalMeshBoneHelper.GetBoneNames(ownerMesh);
+            if (boneNames.Count == 0)
+            {
+                return;
+            }
+
+            string toolTip = $"Bones on {ownerMesh.ObjectName.Instanced} ({boneNames.Count} bones).";
+            foreach (UPropertyTreeViewEntry boneNode in boneNameNodes)
+            {
+                boneNode.InlineMeshBoneNameChoices = boneNames;
+                boneNode.InlineMeshBoneNameToolTip = toolTip;
+            }
+        }
+
+        private void ApplyMeshBoneNameChoices(UPropertyTreeViewEntry topLevelTree) =>
+            ApplyMeshBoneNameChoices(topLevelTree, CurrentLoadedExport);
 
         private async Task<IReadOnlyList<PropActionPickerDialog.PropActionChoice>> GetBioEvtSysTrackPropChoicesAsync()
         {
@@ -4922,6 +4957,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             UpdateParsedEditorValue(newSelectedItem);
                             SupportedEditorSetElements.Add(ParsedValue_TextBlock);
                         }
+                        else if (newSelectedItem.ShowMeshBoneNamePicker)
+                        {
+                            TextSearch.SetTextPath(Value_ComboBox, "Instanced");
+                            Value_ComboBox.IsEditable = false;
+                            Value_ComboBox.ItemTemplate = (DataTemplate)FindResource("MaterialParameterNameTemplate");
+                            Value_ComboBox.ItemsSource = newSelectedItem.InlineMeshBoneNameChoices;
+                            Value_ComboBox.SelectedItem = newSelectedItem.SelectedMeshBoneName;
+                            Value_ComboBox.ToolTip = newSelectedItem.InlineMeshBoneNameToolTip;
+                            UpdateParsedEditorValue(newSelectedItem);
+                            SupportedEditorSetElements.Add(ParsedValue_TextBlock);
+                        }
                         else if (IsStageSpecificCameraNameProperty(np))
                         {
                             List<NameReference> stageBoneNames = GetStageSpecificCameraNames(np).ToList();
@@ -5525,7 +5571,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                         }
                         break;
-                    case NameProperty name when tvi.ShowMaterialParameterNamePicker:
+                    case NameProperty name when tvi.ShowMaterialParameterNamePicker || tvi.ShowMeshBoneNamePicker:
                         ParsedValue_TextBlock.Text = name.Value.Instanced;
                         break;
                     case NameProperty _:
@@ -5966,6 +6012,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     updated = SelectedItem.CommitInlineNameEdit();
                                 break;
                             }
+                            if (SelectedItem.ShowMeshBoneNamePicker)
+                            {
+                                if (Value_ComboBox.SelectedItem is NameReference selectedMeshBone
+                                    && SelectedItem.SelectMeshBoneName(selectedMeshBone))
+                                    updated = SelectedItem.CommitInlineNameEdit();
+                                break;
+                            }
                             if (IsStageSpecificCameraNameProperty(namep))
                             {
                                 if (Value_ComboBox.SelectedItem is not NameReference selectedBone)
@@ -6245,6 +6298,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 || node.AttachedExport != CurrentLoadedExport)
                 return;
             node.SelectMaterialParameterName(selectedName);
+        }
+
+        private void MeshBoneName_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (sender is not ComboBox { Tag: UPropertyTreeViewEntry node, SelectedItem: NameReference selectedBone }
+                || node.AttachedExport != CurrentLoadedExport)
+                return;
+            node.SelectMeshBoneName(selectedBone);
         }
 
         private void GestureAnimationPickerButton_Click(object sender, RoutedEventArgs e)
@@ -8891,7 +8952,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return true;
         }
         public bool ShowStageBoneNamePicker => InlineStageBoneNameChoices is { Count: > 0 };
-        public bool ShowStandardNamePicker => !ShowMaterialParameterNamePicker && !ShowStageBoneNamePicker;
+        public bool ShowMeshBoneNamePicker => InlineMeshBoneNameChoices is { Count: > 0 };
+        public bool ShowStandardNamePicker => !ShowMaterialParameterNamePicker && !ShowStageBoneNamePicker && !ShowMeshBoneNamePicker;
         public bool ShowEnumInlineEditor => IsEnumProperty;
         public bool ShowParsedValue => Property is not ObjectProperty && !string.IsNullOrWhiteSpace(ParsedValue);
 
@@ -8995,6 +9057,69 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             get => _inlineStageBoneNameToolTip;
             set => SetProperty(ref _inlineStageBoneNameToolTip, value);
+        }
+
+        private IReadOnlyList<NameReference> _inlineMeshBoneNameChoices;
+        private NameReference? _stagedMeshBoneName;
+        public IReadOnlyList<NameReference> InlineMeshBoneNameChoices
+        {
+            get => _inlineMeshBoneNameChoices;
+            set
+            {
+                if (SetProperty(ref _inlineMeshBoneNameChoices, value))
+                {
+                    _stagedMeshBoneName = null;
+                    OnPropertyChanged(nameof(ShowMeshBoneNamePicker));
+                    OnPropertyChanged(nameof(ShowStandardNamePicker));
+                    OnPropertyChanged(nameof(InlineNameChoices));
+                    OnPropertyChanged(nameof(SelectedMeshBoneName));
+                    OnPropertyChanged(nameof(ShowMeshBonePlaceholder));
+                }
+            }
+        }
+
+        private string _inlineMeshBoneNameToolTip;
+        public string InlineMeshBoneNameToolTip
+        {
+            get => _inlineMeshBoneNameToolTip;
+            set => SetProperty(ref _inlineMeshBoneNameToolTip, value);
+        }
+
+        public NameReference? SelectedMeshBoneName
+        {
+            get
+            {
+                NameReference? selectedName = _stagedMeshBoneName ?? (Property as NameProperty)?.Value;
+                if (selectedName is { } name && _inlineMeshBoneNameChoices is { Count: > 0 })
+                {
+                    foreach (NameReference choice in _inlineMeshBoneNameChoices)
+                    {
+                        if (choice == name)
+                        {
+                            return choice;
+                        }
+                    }
+                }
+                return null;
+            }
+        }
+
+        public bool ShowMeshBonePlaceholder => ShowMeshBoneNamePicker && SelectedMeshBoneName is null;
+        public string MeshBoneDisplayName => (Property as NameProperty)?.Value.Instanced ?? "";
+
+        public bool SelectMeshBoneName(NameReference boneName)
+        {
+            if (!ShowMeshBoneNamePicker || !_inlineMeshBoneNameChoices.Contains(boneName))
+            {
+                return false;
+            }
+
+            InlineNameValue = boneName.Name;
+            InlineNameIndexValue = boneName.Number.ToString(CultureInfo.InvariantCulture);
+            _stagedMeshBoneName = boneName;
+            OnPropertyChanged(nameof(SelectedMeshBoneName));
+            OnPropertyChanged(nameof(ShowMeshBonePlaceholder));
+            return true;
         }
 
         private IReadOnlyList<NameReference> _inlineEnumChoices;
@@ -9204,12 +9329,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             _inlineNameIndexValue = nameProperty.Value.Number.ToString();
             _inlineStageBoneNameValue = nameProperty.Value;
             _stagedMaterialParameterName = null;
+            _stagedMeshBoneName = null;
             OnPropertyChanged(nameof(InlineNameValue));
             OnPropertyChanged(nameof(InlineNameIndexValue));
             OnPropertyChanged(nameof(InlineStageBoneNameValue));
             OnPropertyChanged(nameof(SelectedMaterialParameterName));
             OnPropertyChanged(nameof(MaterialParameterDisplayName));
             OnPropertyChanged(nameof(ShowMaterialParameterPlaceholder));
+            OnPropertyChanged(nameof(SelectedMeshBoneName));
+            OnPropertyChanged(nameof(MeshBoneDisplayName));
+            OnPropertyChanged(nameof(ShowMeshBonePlaceholder));
         }
 
         public bool TryGetInlineIntValue(out int value)
@@ -9250,6 +9379,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 nameProperty.Value = selectedName;
                 _editableValue = $"{package.findName(selectedName.Name)}_{selectedName.Number}";
                 ParsedValue = selectedName.Instanced;
+                ResetInlineEditorValues();
+                OnPropertyChanged(nameof(EditableValue));
+                return true;
+            }
+
+            if (ShowMeshBoneNamePicker)
+            {
+                var selectedBone = new NameReference(inputName, instanceIndex);
+                if (!_inlineMeshBoneNameChoices.Contains(selectedBone) || selectedBone == nameProperty.Value)
+                    return false;
+                package.FindNameOrAdd(selectedBone.Name);
+                nameProperty.Value = selectedBone;
+                _editableValue = $"{package.findName(selectedBone.Name)}_{selectedBone.Number}";
+                ParsedValue = selectedBone.Instanced;
                 ResetInlineEditorValues();
                 OnPropertyChanged(nameof(EditableValue));
                 return true;

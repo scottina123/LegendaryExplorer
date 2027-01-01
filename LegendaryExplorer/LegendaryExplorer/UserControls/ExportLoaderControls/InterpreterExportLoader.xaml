@@ -638,6 +638,22 @@
                                             </Grid>
                                             <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding}" Click="InlineEditorConfirmButton_Click"
                                                     Visibility="{Binding ShowMaterialParameterNamePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            <Grid Visibility="{Binding ShowMeshBoneNamePicker, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <ComboBox MinWidth="180" IsEditable="False" IsTextSearchEnabled="True"
+                                                          ItemsSource="{Binding InlineMeshBoneNameChoices}" DisplayMemberPath="Instanced" TextSearch.TextPath="Instanced"
+                                                          SelectedItem="{Binding SelectedMeshBoneName, Mode=OneWay}"
+                                                          ToolTip="{Binding InlineMeshBoneNameToolTip}" Tag="{Binding}" KeyDown="InlineEditor_KeyDown"
+                                                          SelectionChanged="MeshBoneName_SelectionChanged"
+                                                          ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                                                    <ComboBox.ItemsPanel>
+                                                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                                    </ComboBox.ItemsPanel>
+                                                </ComboBox>
+                                                <TextBlock Text="{Binding MeshBoneDisplayName}" Margin="8,0,28,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                           Visibility="{Binding ShowMeshBonePlaceholder, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            </Grid>
+                                            <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding}" Click="InlineEditorConfirmButton_Click"
+                                                    Visibility="{Binding ShowMeshBoneNamePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <TextBlock Text="_" Margin="3,0" VerticalAlignment="Center" FontWeight="Bold" Visibility="{Binding ShowStandardNamePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <TextBox Width="40" Text="{Binding InlineNameIndexValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Tag="{Binding}" KeyDown="InlineEditor_KeyDown" Style="{StaticResource InlineEditorTextBoxStyle}" Visibility="{Binding ShowStandardNamePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding}" Click="InlineEditorConfirmButton_Click" Visibility="{Binding ShowStandardNamePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
