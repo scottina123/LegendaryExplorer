@@ -208,7 +208,7 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
             for (int sectionIndex = 0; sectionIndex < resources.Sections.Count; sectionIndex++)
             {
                 ExportEntry materialExport = resources.Sections[sectionIndex].GameShaderMaterial;
-                if (materialExport is null || !preview.AddMaterial(context, materialExport))
+                if (materialExport is null)
                 {
                     warning = $"Mesh section {sectionIndex} has no material for the in-game shader preview.";
                     preview.Dispose();
@@ -216,6 +216,19 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                 }
 
                 string materialName = materialExport.InstancedFullPath;
+                // Mesh emitters mutate per-particle uniform parameters (MeshEmitterVertexColor, MeshEmitterDynamicParameter,
+                // MeshSubUV) on their material proxies every draw, so never share a cached material instance with level meshes.
+                if (preview.Materials.TryGetValue(materialName, out ModelPreviewMaterial<LEVertex> existing)
+                    && existing is LEShaderPreviewMaterial { IsShared: true })
+                {
+                    preview.Materials.Remove(materialName);
+                }
+                if (!preview.AddMaterial(context, materialExport))
+                {
+                    warning = $"Mesh section {sectionIndex} has no material for the in-game shader preview.";
+                    preview.Dispose();
+                    return false;
+                }
                 if (!preview.Materials.TryGetValue(materialName, out ModelPreviewMaterial<LEVertex> material)
                     || material is not LEShaderPreviewMaterial { CanRender: true } shaderPreviewMaterial)
                 {
@@ -385,6 +398,10 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
         }
         ModelPreviewLOD<LEVertex> lod = resources.GameShaderPreview.LODs[0];
         Mesh<LEVertex> mesh = resources.GameShaderMesh;
+        bool hasMeshSubUv = emitter.Definition.SubImagesHorizontal > 1 || emitter.Definition.SubImagesVertical > 1;
+        Vector4? subUvScale = hasMeshSubUv
+            ? new Vector4(1f / Math.Max(1, emitter.Definition.SubImagesHorizontal), 1f / Math.Max(1, emitter.Definition.SubImagesVertical), 0, 0)
+            : null;
         foreach (VfxParticle particle in particles)
         {
             Matrix4x4 model = VfxMeshMath.CreateParticleTransform(
@@ -412,6 +429,15 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                 mesh.UpdateVertices(context.ImmediateContext, destVertices.Length, recomputeBounds: false);
                 resources.UploadedParticleColor = particle.Color;
             }
+            Vector4? subUvOffset0 = null;
+            Vector4? subUvOffset1 = null;
+            if (hasMeshSubUv)
+            {
+                VfxGameShaderRenderer.GetFrameData(emitter.Definition, particle.SubImageIndex,
+                    out Vector2 currentMinimum, out _, out Vector2 nextMinimum, out _, out float interpolation);
+                subUvOffset0 = new Vector4(currentMinimum.X, currentMinimum.Y, interpolation, 0);
+                subUvOffset1 = new Vector4(nextMinimum.X, nextMinimum.Y, 0, 0);
+            }
             for (int sectionIndex = 0; sectionIndex < lod.Sections.Count; sectionIndex++)
             {
                 MeshSection resolvedSection = resources.Sections[sectionIndex];
@@ -427,6 +453,7 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                 {
                     continue;
                 }
+                material.SetMeshEmitterParameters(particle.Color, particle.DynamicParameter, subUvScale, subUvOffset0, subUvOffset1);
                 // Native shaders retain their cooked alpha. The general model preview uses default depth writes, which breaks
                 // translucent mesh particles, so these draw with the effect's own blend and depth state.
                 VfxGameShaderRenderer.RenderNativeMaterial(context, material, mesh,

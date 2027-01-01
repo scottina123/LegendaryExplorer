@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
@@ -230,6 +231,31 @@ public partial class MaterialRenderProxy : ILiveMaterialRenderProxy
         {
             TextureMap ??= new Dictionary<string, PreviewTextureCache.TextureEntry>(StringComparer.OrdinalIgnoreCase);
             foreach ((string path, PreviewTextureCache.TextureEntry texture) in source.TextureMap) TextureMap.TryAdd(path, texture);
+        }
+        InvalidateUniformParameters();
+    }
+
+    /// <summary>
+    /// Fork (VFX mesh emitters): sets the per-particle uniform vector parameters that UE3's mesh-emitter material
+    /// expressions (<c>MaterialExpressionMeshEmitterVertexColor</c>, <c>MaterialExpressionMeshEmitterDynamicParameter</c>,
+    /// and <c>MaterialExpressionMeshSubUV</c>/<c>Blend</c>) read during rendering.
+    /// </summary>
+    internal void SetMeshEmitterParameters(Vector4 particleColor, Vector4 dynamicParameter,
+        Vector4? subUvScale = null, Vector4? subUvOffset0 = null, Vector4? subUvOffset1 = null)
+    {
+        VectorParameterValues["MeshEmitterVertexColor"] = new LinearColor(particleColor.X, particleColor.Y, particleColor.Z, particleColor.W);
+        VectorParameterValues["MeshEmitterDynamicParameter"] = new LinearColor(dynamicParameter.X, dynamicParameter.Y, dynamicParameter.Z, dynamicParameter.W);
+        if (subUvScale is { } scale)
+        {
+            VectorParameterValues["TextureScaleParameter"] = new LinearColor(scale.X, scale.Y, scale.Z, scale.W);
+        }
+        if (subUvOffset0 is { } offset0)
+        {
+            VectorParameterValues["TextureOffsetParameter"] = new LinearColor(offset0.X, offset0.Y, offset0.Z, offset0.W);
+        }
+        if (subUvOffset1 is { } offset1)
+        {
+            VectorParameterValues["TextureOffset1Parameter"] = new LinearColor(offset1.X, offset1.Y, offset1.Z, offset1.W);
         }
         InvalidateUniformParameters();
     }

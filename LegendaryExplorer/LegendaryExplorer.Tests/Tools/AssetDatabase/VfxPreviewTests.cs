@@ -1246,6 +1246,28 @@ float4 main(VSInput input) : SV_POSITION
     }
 
     [TestMethod]
+    public void MaterialRenderProxySetsMeshEmitterUniformVectorParameters()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("VfxMeshEmitterUniformTest.pcc", MEGame.LE3);
+        ExportEntry material = package.CreateExport("MeshFlame_MAT", "MaterialInstanceConstant", indexed: false);
+        var context = new MeshRenderContext();
+        var proxy = new MaterialRenderProxy(context, material);
+
+        proxy.SetMeshEmitterParameters(
+            new Vector4(20, 4, 1, 0.75f),
+            new Vector4(0.6f, 0.2f, 0.3f, 0.4f),
+            new Vector4(0.25f, 0.5f, 0, 0),
+            new Vector4(0.5f, 0.5f, 0.3f, 0),
+            new Vector4(0.75f, 0.5f, 0, 0));
+
+        Assert.AreEqual(new LinearColor(20, 4, 1, 0.75f), proxy.VectorParameters["MeshEmitterVertexColor"]);
+        Assert.AreEqual(new LinearColor(0.6f, 0.2f, 0.3f, 0.4f), proxy.VectorParameters["MeshEmitterDynamicParameter"]);
+        Assert.AreEqual(new LinearColor(0.25f, 0.5f, 0, 0), proxy.VectorParameters["TextureScaleParameter"]);
+        Assert.AreEqual(new LinearColor(0.5f, 0.5f, 0.3f, 0), proxy.VectorParameters["TextureOffsetParameter"]);
+        Assert.AreEqual(new LinearColor(0.75f, 0.5f, 0, 0), proxy.VectorParameters["TextureOffset1Parameter"]);
+    }
+
+    [TestMethod]
     public void MaskedActorMaterialEffectIsExcludedFromPreview()
     {
         Assert.IsFalse(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect("Masked"));
