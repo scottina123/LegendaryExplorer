@@ -5554,41 +5554,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
                 return;
             }
+
+            if (lstbx_Usages.SelectedIndex >= 0 && currentView == 1 && lstbx_Usages.SelectedItem is IAssetUsage classUsage)
+            {
+                OpenUsageItem(classUsage, tool);
+                return;
+            }
+
+            if (lstbx_PlotUsages.SelectedIndex >= 0 && currentView == 9 && lstbx_PlotUsages.SelectedItem is PlotUsage plotUsage)
+            {
+                OpenUsageItem(plotUsage, tool);
+                return;
+            }
+
+            if (tlkUsagesPanel?.SelectedIndex >= 0 && currentView == 11 && tlkUsagesPanel.SelectedItem is TlkUsage tlkUsage)
+            {
+                OpenUsageItem(tlkUsage, tool);
+                return;
+            }
+
+            if (GetSelectedPanelUsage(currentView) is IAssetUsage panelUsage)
+            {
+                OpenUsageItem(panelUsage, tool);
+                return;
+            }
+
             string usagepkg = null;
-            int usagemount = 0;
             int usageUID = 0;
             int strRef = 0;
             string contentdir = null;
 
-            (usagepkg, contentdir, usagemount, usageUID) = GetSelectedUsageInfo();
+            (usagepkg, contentdir, _, usageUID) = GetSelectedUsageInfo();
 
             if (lstbx_Lines.SelectedIndex >= 0 && currentView == 8)
             {
                 var lu = (ConvoLine)lstbx_Lines.SelectedItem;
                 strRef = lu.StrRef;
-            }
-            else if (lstbx_PlotUsages.SelectedIndex >= 0 && currentView == 9)
-            {
-                var pu = (PlotUsage)lstbx_PlotUsages.SelectedItem;
-                tool = pu.Context.ToTool();
-                if (tool == "PlotEd")
-                {
-                    OpenInPlotEditor(GetFilePath(usagepkg, contentdir), pu);
-                    return;
-                }
-                if (tool == "DlgEd" && pu.ContainerID.HasValue)
-                {
-                    strRef = pu.ContainerID.Value;
-                }
-                if (tool == "CndEd" && pu.Context == PlotUsageContext.Conditional && pu.ContainerID.HasValue)
-                {
-                    usageUID = pu.ContainerID.Value;
-                }
-            }
-            else if (tlkUsagesPanel?.SelectedIndex >= 0 && currentView == 11)
-            {
-                OpenSelectedTlkUsage(tool);
-                return;
             }
 
             if (usagepkg == null)
@@ -5600,30 +5601,118 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             OpenInToolkit(tool, GetFilePath(usagepkg, contentdir), usageUID, strRef, realFileName: usagepkg);
         }
 
-        private void OpenSelectedTlkUsage(string tool = null)
+        internal string GetUsageFileName(IAssetUsage usage) =>
+            usage is not null ? GetSourceFileName(usage.FileKey) : null;
+
+        internal bool TryGetUsageFileInfo(IAssetUsage usage, out string fileName, out string contentDir)
         {
-            if (tlkUsagesPanel?.SelectedItem is not TlkUsage usage)
+            if (usage is not null && usage.FileKey >= 0 && usage.FileKey < FileListExtended.Count)
+            {
+                (fileName, contentDir, _) = FileListExtended[usage.FileKey];
+                return !string.IsNullOrWhiteSpace(fileName) && contentDir is not null;
+            }
+
+            fileName = null;
+            contentDir = null;
+            return false;
+        }
+
+        internal void OpenUsageItem(IAssetUsage usage, string tool = null)
+        {
+            if (!TryGetUsageFileInfo(usage, out string usagepkg, out string contentdir))
+            {
+                MessageBox.Show("File not found.");
+                return;
+            }
+
+            int usageUID = usage.UIndex;
+            int strRef = 0;
+
+            if (usage is PlotUsage pu)
+            {
+                string resolvedTool = string.IsNullOrEmpty(tool) ? pu.Context.ToTool() : tool;
+                if (string.Equals(resolvedTool, "LevelEd", StringComparison.OrdinalIgnoreCase))
+                {
+                    OpenUsageInLevelEditor(usagepkg, contentdir);
+                    return;
+                }
+                if (string.Equals(resolvedTool, "PlotEd", StringComparison.OrdinalIgnoreCase))
+                {
+                    OpenInPlotEditor(GetFilePath(usagepkg, contentdir), pu);
+                    return;
+                }
+                if (string.Equals(resolvedTool, "DlgEd", StringComparison.OrdinalIgnoreCase) && pu.ContainerID.HasValue)
+                {
+                    strRef = pu.ContainerID.Value;
+                }
+                if (string.Equals(resolvedTool, "CndEd", StringComparison.OrdinalIgnoreCase)
+                    && pu.Context == PlotUsageContext.Conditional
+                    && pu.ContainerID.HasValue)
+                {
+                    usageUID = pu.ContainerID.Value;
+                }
+
+                OpenInToolkit(resolvedTool, GetFilePath(usagepkg, contentdir), usageUID, strRef, realFileName: usagepkg);
+                return;
+            }
+
+            if (usage is TlkUsage tu)
+            {
+                OpenTlkUsage(tu, tool);
+                return;
+            }
+
+            if (string.Equals(tool, "LevelEd", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenUsageInLevelEditor(usagepkg, contentdir);
+                return;
+            }
+
+            OpenInToolkit(tool, GetFilePath(usagepkg, contentdir), usageUID, strRef, realFileName: usagepkg);
+        }
+
+        private void OpenTlkUsage(TlkUsage usage, string tool = null)
+        {
+            if (!TryGetUsageFileInfo(usage, out string fileName, out string contentDir))
             {
                 return;
             }
 
-            var (fileName, contentDir, _) = FileListExtended[usage.FileKey];
             var filePath = GetFilePath(fileName, contentDir);
             if (filePath == null)
             {
                 return;
             }
 
-            if (string.Equals(tool, "CoalescedEd", StringComparison.OrdinalIgnoreCase))
+            int stringId = SelectedTlkString?.StringID ?? 0;
+
+            if (!string.IsNullOrEmpty(tool))
             {
-                OpenCoalescedUsage(filePath, usage.InnerFileName, SelectedTlkString?.StringID ?? 0);
+                if (string.Equals(tool, "CoalescedEd", StringComparison.OrdinalIgnoreCase))
+                {
+                    OpenCoalescedUsage(filePath, usage.InnerFileName, stringId);
+                    return;
+                }
+                if (string.Equals(tool, "LevelEd", StringComparison.OrdinalIgnoreCase))
+                {
+                    OpenUsageInLevelEditor(fileName, contentDir);
+                    return;
+                }
+                if (string.Equals(tool, "PlotEd", StringComparison.OrdinalIgnoreCase))
+                {
+                    var plotContext = usage.Context == TlkUsageContext.Quest ? PlotUsageContext.Quest : PlotUsageContext.Codex;
+                    OpenInPlotEditor(filePath, new PlotUsage(usage.FileKey, usage.UIndex, usage.IsInMod, plotContext, usage.ContainerID));
+                    return;
+                }
+
+                OpenInToolkit(tool, filePath, usage.UIndex, stringId, realFileName: fileName);
                 return;
             }
 
             if (!string.IsNullOrWhiteSpace(usage.ReferenceName)
                 && usage.ReferenceName.StartsWith("Conversation:", StringComparison.OrdinalIgnoreCase))
             {
-                OpenInToolkit("DlgEd", filePath, usage.UIndex, SelectedTlkString?.StringID ?? 0, realFileName: fileName);
+                OpenInToolkit("DlgEd", filePath, usage.UIndex, stringId, realFileName: fileName);
                 return;
             }
 
@@ -5636,11 +5725,174 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     OpenInPlotEditor(filePath, new PlotUsage(usage.FileKey, usage.UIndex, usage.IsInMod, PlotUsageContext.Quest, usage.ContainerID));
                     return;
                 case TlkUsageContext.Coalesced:
-                    OpenCoalescedUsage(filePath, usage.InnerFileName, SelectedTlkString?.StringID ?? 0);
+                    OpenCoalescedUsage(filePath, usage.InnerFileName, stringId);
                     return;
                 default:
                     OpenInToolkit("PackageEditor", filePath, usage.UIndex, realFileName: fileName);
                     return;
+            }
+        }
+
+        private void OpenUsageInLevelEditor(string fileName, string contentDir)
+        {
+            if (!CurrentGame.IsLEGame())
+            {
+                return;
+            }
+
+            string filePath = GetFilePath(fileName, contentDir);
+            if (filePath != null)
+            {
+                new LevelEditor.LevelEditor([filePath]).Show();
+            }
+        }
+
+        internal void OpenUsageInWindowsExplorer(IAssetUsage usage)
+        {
+            if (TryGetUsageFileInfo(usage, out string filename, out string contentDir))
+            {
+                OpenFileInWindowsExplorer(filename, contentDir);
+            }
+        }
+
+        internal IReadOnlyList<(string Header, string ToolKey, string IconResourceKey, string ToolTip)> GetOtherToolsForUsage(IAssetUsage usage)
+        {
+            if (!TryGetUsageFileInfo(usage, out string fileName, out _))
+            {
+                return Array.Empty<(string, string, string, string)>();
+            }
+
+            var items = new List<(string Header, string ToolKey, string IconResourceKey, string ToolTip)>();
+
+            if (fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(("Open in Coalesced Editor", "CoalescedEd", "CoalescedEditorMenuIcon", "Opens this file in Coalesced Editor."));
+                return items;
+            }
+
+            if (fileName.EndsWith(".cnd", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(("Open in Conditionals Editor", "CndEd", "ConditionalsEditorMenuIcon", "Opens this file in Conditionals Editor."));
+                return items;
+            }
+
+            items.Add(("Open in Package Editor", "PackageEditor", "PackageEditorMenuIcon", "Opens this usage in Package Editor."));
+            if (CurrentGame.IsLEGame())
+            {
+                items.Add(("Open in Level Editor", "LevelEd", "LevelEditorMenuIcon", "Opens this file in Level Editor."));
+            }
+            items.Add(("Open in Sequence Editor", "SeqEd", "SequenceEditorMenuIcon", "Opens this usage in Sequence Editor."));
+            items.Add(("Open in Meshplorer", "Meshplorer", "MeshplorerMenuIcon", "Opens this usage in Meshplorer."));
+            items.Add(("Open in Material Editor", "MatEd", "MaterialEditorMenuIcon", "Opens this usage in Material Editor."));
+            items.Add(("Open in Pathfinding Editor", "PathEd", "PathfindingEditorMenuIcon", "Opens this file in Pathfinding Editor."));
+            items.Add(("Open in Dialogue Editor", "DlgEd", "DialogueEditorMenuIcon", "Opens this usage in Dialogue Editor."));
+            items.Add(("Open in Sound Explorer", "SoundExplorer", "SoundplorerMenuIcon", "Opens this file in Sound Explorer."));
+
+            if (usage is PlotUsage { Context: PlotUsageContext.Transition or PlotUsageContext.Codex or PlotUsageContext.Quest }
+                || usage is TlkUsage { Context: TlkUsageContext.Codex or TlkUsageContext.Quest })
+            {
+                items.Add(("Open in Plot Editor", "PlotEd", "PlotEditorMenuIcon", "Opens this usage in Plot Editor."));
+            }
+
+            return items;
+        }
+
+        internal ContextMenu CreateOpenUsageInOtherToolsMenu(IAssetUsage usage)
+        {
+            var menu = new ContextMenu();
+            foreach (var (header, toolKey, iconKey, toolTip) in GetOtherToolsForUsage(usage))
+            {
+                var menuItem = new MenuItem
+                {
+                    Header = header,
+                    Icon = TryFindResource(iconKey),
+                    ToolTip = toolTip,
+                    Tag = toolKey
+                };
+                menuItem.Click += (_, _) => OpenUsageItem(usage, toolKey);
+                menu.Items.Add(menuItem);
+            }
+            return menu;
+        }
+
+        internal void ShowOpenUsageInOtherToolsMenu(FrameworkElement anchor, IAssetUsage usage)
+        {
+            var menu = CreateOpenUsageInOtherToolsMenu(usage);
+            if (menu.Items.Count == 0)
+            {
+                return;
+            }
+
+            menu.PlacementTarget = anchor;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void UsageListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject source)
+            {
+                return;
+            }
+
+            while (source is not ListBoxItem && source != null)
+            {
+                source = VisualTreeHelper.GetParent(source);
+            }
+
+            if (source is ListBoxItem item)
+            {
+                item.IsSelected = true;
+                item.Focus();
+            }
+        }
+
+        private static IAssetUsage SelectUsageListBoxRow(object sender)
+        {
+            if (sender is not DependencyObject dep)
+            {
+                return null;
+            }
+
+            DependencyObject current = dep;
+            while (current is not null && current is not ListBoxItem)
+            {
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            if (current is ListBoxItem item)
+            {
+                item.IsSelected = true;
+                return item.Content as IAssetUsage;
+            }
+
+            return (sender as FrameworkElement)?.DataContext as IAssetUsage;
+        }
+
+        private void UsageListBox_OpenUsageInlineButton_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (SelectUsageListBoxRow(sender) is IAssetUsage usage)
+            {
+                OpenUsageItem(usage);
+            }
+        }
+
+        private void UsageListBox_OpenInOtherToolsInlineButton_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement anchor && SelectUsageListBoxRow(sender) is IAssetUsage usage)
+            {
+                ShowOpenUsageInOtherToolsMenu(anchor, usage);
+            }
+        }
+
+        private void UsageListBox_OpenInExplorerInlineButton_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (SelectUsageListBoxRow(sender) is IAssetUsage usage)
+            {
+                OpenUsageInWindowsExplorer(usage);
             }
         }
 
@@ -6192,11 +6444,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 if (currentView == 0)
                 {
                     menu_OpenUsage.Header = "Open File";
+                    menu_OpenUsage.Icon = TryFindResource("PackageEditorMenuIcon");
                 }
 
                 if (previousView == 0)
                 {
                     menu_OpenUsage.Header = "Open Usage";
+                    menu_OpenUsage.Icon = TryFindResource("OpenUsageMenuIcon");
                 }
                 previousView = currentView;
             }
@@ -8713,9 +8967,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var copyCommand = new RelayCommand(value => CopyTextToClipboard((string)value),
                 value => !string.IsNullOrWhiteSpace(value as string));
 
-            void AddCopyName<T>(ListBox list, Func<T, string> getName)
+            void AddCopyMenuItem<T>(ListBox list, string header, Func<T, string> getName)
             {
-                var copy = new MenuItem { Header = "Copy Name", Command = copyCommand };
+                var copy = new MenuItem { Header = header, Command = copyCommand };
                 list.ContextMenu ??= new ContextMenu();
                 list.ContextMenu.Items.Insert(0, copy);
                 list.ContextMenuOpening += (_, e) =>
@@ -8727,9 +8981,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 };
             }
 
+            void AddCopyName<T>(ListBox list, Func<T, string> getName) =>
+                AddCopyMenuItem(list, "Copy Name", getName);
+
             AddCopyName<FileDirPair>(lstbx_Files, file => file.FileName);
             AddCopyName<KeyValuePair<int, string>>(lstbx_CustomFiles, file => GetSourceFileName(file.Key));
             AddCopyName<ClassRecord>(lstbx_Classes, record => record.Class);
+            AddCopyMenuItem<IAssetUsage>(lstbx_Usages, "Copy File Name", GetUsageFileName);
+            AddCopyMenuItem<IAssetUsage>(lstbx_PlotUsages, "Copy File Name", GetUsageFileName);
             AddCopyName<MaterialRecord>(lstbx_Materials, material => material.MaterialName);
             AddCopyName<MeshRecord>(lstbx_Meshes, mesh => mesh.MeshName);
             AddCopyName<TextureRecord>(lstbx_Textures, texture => texture.TextureName);
@@ -10279,7 +10538,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CopyTextToClipboard(text);
         }
 
-        private static void CopyTextToClipboard(string text)
+        internal static void CopyTextToClipboard(string text)
         {
             try
             {

@@ -31,7 +31,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 if (item.Command == OpenUsagePkgCommand && item.Command.CanExecute(item.CommandParameter))
                 {
-                    item.Icon = FindResource(GetUsageToolMenuIconKey(item.CommandParameter as string));
+                    if (IsOpenUsageMenuItem(item))
+                    {
+                        item.Icon = TryFindResource("OpenUsageMenuIcon");
+                    }
+                    else
+                    {
+                        item.Icon = FindResource(GetUsageToolMenuIconKey(item.CommandParameter as string));
+                    }
                 }
                 else if (item.Command == OpenPEDefinitionCommand)
                 {
@@ -45,6 +52,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
             }
         }
+
+        private static bool IsOpenUsageMenuItem(MenuItem item) =>
+            item.CommandParameter is null
+            && string.Equals(item.Header as string, "Open Usage", StringComparison.OrdinalIgnoreCase);
 
         private string GetUsageToolMenuIconKey(string tool)
         {
@@ -85,6 +96,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 "SeqEd" => "SequenceEditorMenuIcon",
                 "DlgEd" => "DialogueEditorMenuIcon",
                 "Meshplorer" => "MeshplorerMenuIcon",
+                "MatEd" => "MaterialEditorMenuIcon",
+                "LevelEd" => "LevelEditorMenuIcon",
                 "PathEd" => "PathfindingEditorMenuIcon",
                 "SoundExplorer" => "SoundplorerMenuIcon",
                 "CndEd" => "ConditionalsEditorMenuIcon",

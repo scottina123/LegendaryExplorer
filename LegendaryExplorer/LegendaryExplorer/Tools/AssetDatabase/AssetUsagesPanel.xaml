@@ -7,6 +7,28 @@
              x:Name="usagesPanel">
     <UserControl.Resources>
         <assetDatabase:FileIndexToNameConverter x:Key="FileIndexToNameConverter"/>
+        <Style x:Key="InlineUsageActionButtonStyle" TargetType="Button" BasedOn="{StaticResource BorderedButton}">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
@@ -22,19 +44,43 @@
         <controls:ListBoxScroll x:Name="internalListBox" MinWidth="200"
                                 ItemsSource="{Binding UsagesSource, ElementName=usagesPanel}"
                                 PreviewMouseRightButtonDown="internalListBox_PreviewMouseRightButtonDown"
+                                ContextMenuOpening="internalListBox_ContextMenuOpening"
                                 Grid.Row="1">
             <controls:ListBoxScroll.ItemTemplate>
                 <DataTemplate>
-                    <TextBlock>
-                        <TextBlock.Text>
-                            <MultiBinding Converter="{StaticResource FileIndexToNameConverter}">
-                                <Binding Path="FileKey"/>
-                                <Binding Path="FileListExtended" RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
-                                <Binding Path="UIndex"/>
-                                <Binding Path="."/>
-                            </MultiBinding>
-                        </TextBlock.Text>
-                    </TextBlock>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock VerticalAlignment="Center">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource FileIndexToNameConverter}">
+                                    <Binding Path="FileKey"/>
+                                    <Binding Path="FileListExtended" RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
+                                    <Binding Path="UIndex"/>
+                                    <Binding Path="."/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                        <Button x:Name="OpenUsageInlineButton" Style="{StaticResource InlineUsageActionButtonStyle}"
+                                Click="OpenUsageInlineButton_Click"
+                                ToolTip="Open Usage"
+                                AutomationProperties.Name="Open Usage">
+                            <fa:ImageAwesome Icon="Solid_ExternalLinkAlt" Width="11" Height="11"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
+                        <Button x:Name="OpenInOtherToolsInlineButton" Style="{StaticResource InlineUsageActionButtonStyle}"
+                                Click="OpenInOtherToolsInlineButton_Click"
+                                ToolTip="Open in other tools..."
+                                AutomationProperties.Name="Open in other tools">
+                            <fa:ImageAwesome Icon="Solid_Tools" Width="11" Height="11"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
+                        <Button x:Name="OpenInExplorerInlineButton" Style="{StaticResource InlineUsageActionButtonStyle}"
+                                Click="OpenInExplorerInlineButton_Click"
+                                ToolTip="Open in Windows Explorer"
+                                AutomationProperties.Name="Open in Windows Explorer">
+                            <Image Source="{StaticResource iconWindowsExplorer16}" Width="14" Height="14"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Button>
+                    </StackPanel>
                 </DataTemplate>
             </controls:ListBoxScroll.ItemTemplate>
             <controls:ListBoxScroll.ItemContainerStyle>

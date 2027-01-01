@@ -375,6 +375,8 @@
     <BitmapImage x:Key="iconExcel16" UriSource="Resources/Images/excel.png"/>
 
     <!-- Menu icons need separate controls for each menu item; their image sources are shared. -->
+    <fa:ImageAwesome x:Key="OpenUsageMenuIcon" x:Shared="False" Icon="Solid_ExternalLinkAlt" Width="16" Height="16"
+                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=MenuItem}}"/>
     <Image x:Key="PackageEditorMenuIcon" x:Shared="False" Source="{StaticResource iconPackageEditor16}" Width="16" Height="16"/>
     <Image x:Key="DialogueEditorMenuIcon" x:Shared="False" Source="{StaticResource iconDialogueEditor16}" Width="16" Height="16"/>
     <Image x:Key="SequenceEditorMenuIcon" x:Shared="False" Source="{StaticResource iconSequenceEditor16}" Width="16" Height="16"/>

@@ -165,6 +165,8 @@ internal static class ContextMenuActionIcons
         if (StartsWithAny(text, "replace", "convert", "localize", "re assign")) return EFontAwesomeIcon.Solid_ExchangeAlt;
 
         if (StartsWithAny(text, "open file location", "open in windows explorer")) return EFontAwesomeIcon.Solid_FolderOpen;
+        if (StartsWithAny(text, "open usage")) return EFontAwesomeIcon.Solid_ExternalLinkAlt;
+        if (StartsWithAny(text, "open in other tools")) return EFontAwesomeIcon.Solid_Tools;
         if (StartsWithAny(text, "open", "navigate", "go to", "goto")) return EFontAwesomeIcon.Solid_ArrowRight;
         if (StartsWithAny(text, "view reference graph")) return EFontAwesomeIcon.Solid_ProjectDiagram;
         if (StartsWithAny(text, "view", "preview")) return EFontAwesomeIcon.Solid_Eye;
