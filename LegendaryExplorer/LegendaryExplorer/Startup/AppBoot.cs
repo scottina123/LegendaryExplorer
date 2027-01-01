@@ -101,6 +101,7 @@ namespace LegendaryExplorer.Startup
 
             // Apply theme based on settings
             ThemeManager.ApplyTheme();
+            global::LE1GalaxyMapEditor.Theming.EditorMessageBox.ShowHandler = ThemedMessageBox.Show;
 
             // Physical core count via Win32 (~0.1ms) instead of WMI Win32_Processor (up to 1-2s).
             App.CoreCount = GetPhysicalProcessorCoreCount();

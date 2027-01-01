@@ -22,7 +22,13 @@
 		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
 		<Version>6.5.0.0</Version>
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+		<!-- Enable compile-time C# interceptors so every System.Windows.MessageBox.Show and System.Windows.Forms.MessageBox.Show call routes to ThemedMessageBox. -->
+		<InterceptorsNamespaces Condition="'$(InterceptorsNamespaces)' == ''">LegendaryExplorer.Generated</InterceptorsNamespaces>
+		<InterceptorsNamespaces Condition="'$(InterceptorsNamespaces)' != ''">$(InterceptorsNamespaces);LegendaryExplorer.Generated</InterceptorsNamespaces>
 	</PropertyGroup>
+	<ItemGroup>
+		<CompilerVisibleProperty Include="InterceptorsNamespaces" />
+	</ItemGroup>
 
 	<PropertyGroup>
 		<!-- Stop only this output's running app during local Visual Studio builds. Can be disabled with this property. -->
@@ -153,6 +159,7 @@
 		<ProjectReference Include="..\submodules\Wwiser.NET\BinarySerializer\BinarySerializer\BinarySerializer.csproj" />
 		<ProjectReference Include="..\WaveFormRendererLib\WaveFormRendererLib.csproj" />
 		<ProjectReference Include="..\..\SharedProjects\Piccolo\Piccolo.csproj" />
+		<ProjectReference Include="..\LegendaryExplorer.SourceGenerators\LegendaryExplorer.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 	</ItemGroup>
 	<!-- The native project keeps its WinDebug/WinRelease configuration names; managed projects use upstream's Debug/Release -->
 	<PropertyGroup>

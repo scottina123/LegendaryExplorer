@@ -964,6 +964,7 @@ public static class ToolSet
 
     private static void ApplyLE1GalaxyMapEditorTheme()
     {
+        global::LE1GalaxyMapEditor.Theming.EditorMessageBox.ShowHandler = SharedUI.ThemedMessageBox.Show;
         var theme = ThemeManager.CurrentTheme switch
         {
             AppTheme.Light => global::LE1GalaxyMapEditor.Theming.EditorTheme.Light,

@@ -11,6 +11,15 @@
     <EmbedUntrackedSources>false</EmbedUntrackedSources>
   </PropertyGroup>
 
+  <!-- Skip the MessageBox interceptor generator during WPF's temporary compilation pass. -->
+  <Target Name="_LexRemoveMessageBoxInterceptorForWpfTmp"
+          BeforeTargets="CoreCompile"
+          Condition="$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'LegendaryExplorer.SourceGenerators'" />
+    </ItemGroup>
+  </Target>
+
   <!-- LegendaryExplorer is a WPF app that only sets UseWindowsForms=true for legacy WinForms interop/dialogs.
        Drop unused WinForms and interop/logging/JSON analyzer/generator assemblies (WFO2001 takes ~28 CPU-s and
        ApplicationConfigurationGenerator ~430ms). LibraryImportGenerator and RegexGenerator are kept. -->

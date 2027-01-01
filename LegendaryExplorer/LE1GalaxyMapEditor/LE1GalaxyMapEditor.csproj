@@ -13,7 +13,13 @@
     <Version>1.4.0-beta.1</Version>
     <AssemblyVersion>1.4.0.0</AssemblyVersion>
     <FileVersion>1.4.0.0</FileVersion>
+    <InterceptorsNamespaces Condition="'$(InterceptorsNamespaces)' == ''">LegendaryExplorer.Generated</InterceptorsNamespaces>
+    <InterceptorsNamespaces Condition="'$(InterceptorsNamespaces)' != ''">$(InterceptorsNamespaces);LegendaryExplorer.Generated</InterceptorsNamespaces>
   </PropertyGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="InterceptorsNamespaces" />
+  </ItemGroup>
 
   <ItemGroup>
     <Resource Include="..\LegendaryExplorer\Resources\Fonts\LexendDeca-Regular.ttf" Link="Resources\Fonts\LexendDeca-Regular.ttf" />
@@ -45,6 +51,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LegendaryExplorerCore\LegendaryExplorerCore.csproj" />
     <ProjectReference Include="..\LE1GalaxyMapEditor.Rendering\LE1GalaxyMapEditor.Rendering.csproj" />
+    <ProjectReference Include="..\LegendaryExplorer.SourceGenerators\LegendaryExplorer.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

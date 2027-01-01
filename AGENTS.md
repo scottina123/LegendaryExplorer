@@ -129,3 +129,10 @@ This fork replaced the WinForms `Be.Windows.Forms.HexBox` control with the nativ
 
    Then build `LegendaryExplorer.sln`, and open or load each view whose hex editor you converted.
 5. Name the converted files in the merge commit message or your summary.
+
+## Universal themed MessageBox interception
+
+`LegendaryExplorer.SourceGenerators` (`MessageBoxInterceptorGenerator`) automatically intercepts every compile-time call to `System.Windows.MessageBox.Show` and `System.Windows.Forms.MessageBox.Show` in `LegendaryExplorer` and `LE1GalaxyMapEditor` and routes it to `LegendaryExplorer.SharedUI.ThemedMessageBox` (via `LE1GalaxyMapEditor.Theming.EditorMessageBox` when called from the Galaxy Map Editor). This guarantees Light, Dark, and Modern Dark themes apply to every message box—including new tools and upstream merges—without requiring per-file `using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;` aliases.
+
+- **During merges or `.csproj` edits:** keep `<InterceptorsNamespaces>LegendaryExplorer.Generated</InterceptorsNamespaces>`, `<CompilerVisibleProperty Include="InterceptorsNamespaces" />`, and the `LegendaryExplorer.SourceGenerators` analyzer `ProjectReference` intact in `LegendaryExplorer.csproj` and `LE1GalaxyMapEditor.csproj`.
+- **Verification:** `ThemedMessageBoxTests.CompiledAssembliesInterceptAllNativeMessageBoxShowCalls` audits the compiled IL to fail if any unintercepted native `MessageBox.Show` call slips through.
