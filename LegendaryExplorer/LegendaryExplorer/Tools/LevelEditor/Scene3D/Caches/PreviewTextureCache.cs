@@ -52,6 +52,7 @@ public partial class PreviewTextureCache : IDisposable
         /// <param name="pixels">The draw's size, from <see cref="MeshRenderContext.TexturePixels"/></param>
         public ShaderResourceView GetView(float pixels)
         {
+            TouchForFrame();
             RequestDetail(pixels, pixels);
             return ResidentView;
         }
@@ -62,6 +63,7 @@ public partial class PreviewTextureCache : IDisposable
         /// <param name="pixels">The draw's size, from <see cref="MeshRenderContext.TexturePixels"/></param>
         public ShaderResourceView GetLinearView(float pixels)
         {
+            TouchForFrame();
             RequestDetail(pixels, pixels);
             return ResidentLinearView;
         }
@@ -73,6 +75,7 @@ public partial class PreviewTextureCache : IDisposable
         /// <param name="pixels">The draw's size, from <see cref="MeshRenderContext.TexturePixels"/></param>
         public ShaderResourceView GetLinearAtlasView(float pixels)
         {
+            TouchForFrame();
             RequestDetail(MeshRenderContext.FullChainPixels, pixels);
             return ResidentLinearView;
         }
@@ -91,6 +94,23 @@ public partial class PreviewTextureCache : IDisposable
         internal float Priority;
         internal long RetryFrame;
         internal int StreamingFailures;
+        private long lastUsageFrame = -1;
+
+        internal void Touch()
+        {
+            LastUsageTime = DateTime.Now;
+            lastUsageFrame = context is not null ? context.NumFrames : -1;
+        }
+
+        private void TouchForFrame()
+        {
+            long frame = context is not null ? context.NumFrames : -1;
+            if (lastUsageFrame != frame)
+            {
+                lastUsageFrame = frame;
+                LastUsageTime = DateTime.Now;
+            }
+        }
 
         private void RequestDetail(float pixels, float priority)
         {

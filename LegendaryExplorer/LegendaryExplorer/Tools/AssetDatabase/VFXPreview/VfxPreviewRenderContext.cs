@@ -257,11 +257,26 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         ModelPreview<LEVertex> preview = null;
         try
         {
+            long shaderMark = MarkShaderLoads();
             preview = new ModelPreview<LEVertex>(this, skeletalMesh);
             if (preview.LODs.Count == 0)
             {
                 preview.Dispose();
                 return null;
+            }
+
+            // Load shaders for every section on the actor mesh synchronously and dequeue them from
+            // PendingGameShaderLoads. Without this, Any() below short-circuits on the first renderable
+            // section (e.g., eyelashes on a head mesh), leaving the remaining materials permanently
+            // stuck in AwaitsGameShaderLoad and falling back to the default shader.
+            try
+            {
+                LoadGameShadersNow(shaderMark);
+            }
+            catch (AggregateException)
+            {
+                // Individual materials without compiled shaders fall back to the default shader;
+                // keep the preview if at least one section can render with game shaders.
             }
 
             bool hasRenderableSection = preview.LODs[0].Sections.Any(section => section.MaterialName is not null
@@ -439,6 +454,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         RuntimeWarning = definition.Warnings.Count == 0 ? null : string.Join(Environment.NewLine, definition.Warnings.Distinct());
         ErrorText = null;
         RefreshTextures();
+        TouchActorTextures();
         TextureCache?.ExpungeStaleCacheItems();
         ApplyActorMaterialEffects();
         Focus();
@@ -459,8 +475,73 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         standardRuntimeWarning = null;
         importFallbackResolver = null;
         luminanceOpacityCache.Clear();
+        TouchActorTextures();
         TextureCache?.ExpungeStaleCacheItems();
-        PackageCache?.ReleasePackages();
+        ReleaseTransientPackages();
+    }
+
+    /// <summary>
+    /// Refreshes the usage timestamp of every texture still held by loaded actor models so
+    /// <see cref="PreviewTextureCache.ExpungeStaleCacheItems"/> does not dispose them (for example after
+    /// browsing VFX for over a minute or returning from another tab).
+    /// </summary>
+    private void TouchActorTextures()
+    {
+        foreach (ActorMeshResources actorModel in actorModels.Values)
+        {
+            actorModel.StandardPreview?.TouchTextures();
+            actorModel.GameShaderPreview?.TouchTextures();
+        }
+    }
+
+    /// <summary>
+    /// Releases packages cached for previously previewed VFX without disposing packages that still back
+    /// loaded actor meshes or their imported materials.
+    /// </summary>
+    public void ReleaseTransientPackages()
+    {
+        if (PackageCache is null)
+        {
+            return;
+        }
+
+        if (actorModels.Count == 0)
+        {
+            PackageCache.ReleasePackages();
+            return;
+        }
+
+        var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ActorMeshResources actorModel in actorModels.Values)
+        {
+            if (actorModel.SkeletalMesh?.Export?.FileRef?.FilePath is { Length: > 0 } meshPath)
+            {
+                pinnedPaths.Add(meshPath);
+            }
+            if (actorModel.StandardPreview is not null)
+            {
+                foreach (string path in actorModel.StandardPreview.GetReferencedPackagePaths())
+                {
+                    pinnedPaths.Add(path);
+                }
+            }
+            if (actorModel.GameShaderPreview is not null)
+            {
+                foreach (string path in actorModel.GameShaderPreview.GetReferencedPackagePaths())
+                {
+                    pinnedPaths.Add(path);
+                }
+            }
+        }
+
+        if (pinnedPaths.Count == 0)
+        {
+            PackageCache.ReleasePackages();
+        }
+        else
+        {
+            PackageCache.ReleasePackages(path => !pinnedPaths.Contains(path));
+        }
     }
 
     private void ApplyActorMaterialEffects()
@@ -479,10 +560,20 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         }
         string[] effectNames = Simulation.Definition?.ActorMaterialEffects
             .Select(effect => effect.EffectName)
+            .Where(IsPreviewableActorMaterialEffect)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray() ?? [];
         actorModel.GameShaderPreview?.ApplyNamedRvrMaterialEffects(this, effectNames);
     }
+
+    /// <summary>
+    /// Excludes Rvr receiver effects whose sole purpose in-game is to clip/hide the mesh (such as "Masked" on
+    /// gib/explosion client effects, which only exists on some body multiplexors and otherwise makes the actor's
+    /// body vanish while leaving the head floating).
+    /// </summary>
+    internal static bool IsPreviewableActorMaterialEffect(string effectName) =>
+        !string.IsNullOrWhiteSpace(effectName)
+        && !string.Equals(effectName, "Masked", StringComparison.OrdinalIgnoreCase);
 
     private void ClearActorMaterialEffects()
     {

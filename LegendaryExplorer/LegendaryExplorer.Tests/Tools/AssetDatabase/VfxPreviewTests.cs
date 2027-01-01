@@ -5,11 +5,17 @@ using LegendaryExplorerCore;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Unreal.Classes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SharpDX.D3DCompiler;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using System.Threading.Tasks;
 
 namespace LegendaryExplorer.Tests.Tools.AssetDatabase;
@@ -1237,6 +1243,214 @@ float4 main(VSInput input) : SV_POSITION
 
         Assert.IsFalse(MeshRenderContext.ShaderUsesInput(noColorResult.Bytecode.Data, "COLOR", 1));
         Assert.IsTrue(MeshRenderContext.ShaderUsesInput(withColorResult.Bytecode.Data, "COLOR", 1));
+    }
+
+    [TestMethod]
+    public void MaskedActorMaterialEffectIsExcludedFromPreview()
+    {
+        Assert.IsFalse(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect("Masked"));
+        Assert.IsFalse(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect("masked"));
+        Assert.IsFalse(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect(null));
+        Assert.IsFalse(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect(""));
+        Assert.IsTrue(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect("Gore"));
+        Assert.IsTrue(VfxPreviewRenderContext.IsPreviewableActorMaterialEffect("MeltDeath"));
+    }
+
+    [TestMethod]
+    public void RenderedTextureEntryRefreshesUsageTimeBeforeExpunge()
+    {
+        var context = new VfxPreviewRenderContext();
+        try
+        {
+            context.CreateResources();
+            using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("VfxTextureTouchTest.pcc", MEGame.LE3);
+            ExportEntry activeTexture = CreateRgbaTexture2D(package, "Active_Diff", 255, 0, 0, 255);
+            ExportEntry staleTexture = CreateRgbaTexture2D(package, "Stale_Diff", 0, 255, 0, 255);
+
+            PreviewTextureCache.TextureEntry activeEntry = context.TextureCache.LoadTexture(activeTexture);
+            PreviewTextureCache.TextureEntry staleEntry = context.TextureCache.LoadTexture(staleTexture);
+            Assert.IsNotNull(activeEntry?.ResidentLinearView);
+            Assert.IsNotNull(staleEntry?.ResidentLinearView);
+
+            DateTime expired = DateTime.Now - TimeSpan.FromMinutes(2);
+            activeEntry.LastUsageTime = expired;
+            staleEntry.LastUsageTime = expired;
+
+            // Sampling the active texture for a draw refreshes its LastUsageTime; the unused texture stays expired.
+            Assert.IsNotNull(activeEntry.GetLinearView(64));
+
+            context.TextureCache.ExpungeStaleCacheItems();
+
+            Assert.IsNotNull(activeEntry.ResidentLinearView, "Actively rendered texture should not be expunged.");
+            Assert.IsNull(staleEntry.ResidentLinearView, "Unused expired texture should still be expunged.");
+        }
+        finally
+        {
+            context.DisposeResources();
+        }
+    }
+
+    [TestMethod]
+    public void VfxLoadAndUnloadKeepLoadedActorTexturesAndPackagesAlive()
+    {
+        var context = new VfxPreviewRenderContext();
+        try
+        {
+            context.CreateResources();
+            using IMEPackage actorPackage = MEPackageHandler.CreateMemoryEmptyPackage(@"C:\Fake\ActorMeshPkg.pcc", MEGame.LE3);
+            using IMEPackage transientPackage = MEPackageHandler.CreateMemoryEmptyPackage(@"C:\Fake\TransientVfxPkg.pcc", MEGame.LE3);
+            ExportEntry diffuseTexture = CreateRgbaTexture2D(actorPackage, "Actor_Diff", 200, 150, 100, 255);
+            ExportEntry material = actorPackage.CreateExport("Actor_MIC", "MaterialInstanceConstant", indexed: false);
+            material.WriteProperty(new ArrayProperty<StructProperty>("TextureParameterValues")
+            {
+                new("TextureParameterValue", new PropertyCollection
+                {
+                    new NameProperty("Diffuse", "ParameterName"),
+                    new ObjectProperty(diffuseTexture.UIndex, "ParameterValue")
+                })
+            });
+            ExportEntry meshExport = CreateMinimalSkeletalMesh(actorPackage, "Actor_MDL", material.UIndex);
+
+            context.PackageCache.InsertIntoCache(actorPackage);
+            context.PackageCache.InsertIntoCache(transientPackage);
+            context.LoadActorMesh(PreviewActorModelComponent.Body, meshExport);
+
+            PreviewTextureCache.TextureEntry cachedActorTex = context.TextureCache.LoadTexture(diffuseTexture);
+            Assert.IsNotNull(cachedActorTex?.ResidentView);
+            cachedActorTex.LastUsageTime = DateTime.Now - TimeSpan.FromMinutes(5);
+
+            // Loading and unloading VFX triggers ExpungeStaleCacheItems and ReleaseTransientPackages.
+            context.ReleaseTransientPackages();
+            context.Load(new VfxPreviewDefinition { Name = "EffectWithoutActorOverrides" });
+            Assert.IsNotNull(cachedActorTex.ResidentView, "Actor texture must survive VfxPreviewRenderContext.Load expunge.");
+            Assert.IsTrue(context.PackageCache.Cache.ContainsKey(actorPackage.FilePath), "Actor package must remain cached.");
+            Assert.IsFalse(context.PackageCache.Cache.ContainsKey(transientPackage.FilePath), "Transient VFX package should be released.");
+
+            cachedActorTex.LastUsageTime = DateTime.Now - TimeSpan.FromMinutes(5);
+            context.Unload();
+            Assert.IsNotNull(cachedActorTex.ResidentView, "Actor texture must survive VfxPreviewRenderContext.Unload expunge.");
+            Assert.IsTrue(context.PackageCache.Cache.ContainsKey(actorPackage.FilePath), "Actor package must remain cached after Unload.");
+        }
+        finally
+        {
+            context.DisposeResources();
+        }
+    }
+
+    private static ExportEntry CreateRgbaTexture2D(IMEPackage package, string name, byte b, byte g, byte r, byte a)
+    {
+        ExportEntry texture = package.CreateExport(name, "Texture2D", indexed: false);
+        texture.WriteProperty(new IntProperty(4, "SizeX"));
+        texture.WriteProperty(new IntProperty(4, "SizeY"));
+        texture.WriteProperty(new EnumProperty("PF_A8R8G8B8", "EPixelFormat", package.Game, "Format"));
+        texture.WriteProperty(new BoolProperty(true, "NeverStream"));
+        byte[] pixels = new byte[4 * 4 * 4];
+        for (int offset = 0; offset < pixels.Length; offset += 4)
+        {
+            pixels[offset] = b;
+            pixels[offset + 1] = g;
+            pixels[offset + 2] = r;
+            pixels[offset + 3] = a;
+        }
+        var binary = new UTexture2D
+        {
+            Mips =
+            [
+                new UTexture2D.Texture2DMipMap
+                {
+                    StorageType = StorageTypes.pccUnc,
+                    UncompressedSize = pixels.Length,
+                    CompressedSize = pixels.Length,
+                    Mip = pixels,
+                    SizeX = 4,
+                    SizeY = 4
+                }
+            ],
+            TextureGuid = Guid.NewGuid()
+        };
+        texture.WriteBinary(binary);
+        return texture;
+    }
+
+    private static ExportEntry CreateMinimalSkeletalMesh(IMEPackage package, string name, int materialUIndex)
+    {
+        ExportEntry meshExport = package.CreateExport(name, "SkeletalMesh", indexed: false);
+        var mesh = new SkeletalMesh
+        {
+            Bounds = new BoxSphereBounds
+            {
+                Origin = Vector3.Zero,
+                BoxExtent = new Vector3(10, 10, 10),
+                SphereRadius = 15
+            },
+            Materials = [materialUIndex],
+            Origin = Vector3.Zero,
+            RotOrigin = new Rotator(0, 0, 0),
+            RefSkeleton =
+            [
+                new MeshBone
+                {
+                    Name = new NameReference("Root"),
+                    Orientation = Quaternion.Identity,
+                    Position = Vector3.Zero,
+                    ParentIndex = 0
+                }
+            ],
+            SkeletalDepth = 1,
+            LODModels =
+            [
+                new StaticLODModel
+                {
+                    Sections =
+                    [
+                        new SkelMeshSection
+                        {
+                            MaterialIndex = 0,
+                            ChunkIndex = 0,
+                            BaseIndex = 0,
+                            NumTriangles = 1
+                        }
+                    ],
+                    IndexBuffer = [0, 1, 2],
+                    ActiveBoneIndices = [0],
+                    Chunks =
+                    [
+                        new SkelMeshChunk
+                        {
+                            BaseVertexIndex = 0,
+                            RigidVertices = [],
+                            SoftVertices = [],
+                            BoneMap = [0],
+                            NumRigidVertices = 0,
+                            NumSoftVertices = 3,
+                            MaxBoneInfluences = 1
+                        }
+                    ],
+                    Size = 1,
+                    NumVertices = 3,
+                    RequiredBones = [0],
+                    NumTexCoords = 1,
+                    VertexBufferGPUSkin = new SkeletalMeshVertexBuffer
+                    {
+                        NumTexCoords = 1,
+                        MeshExtension = Vector3.One,
+                        MeshOrigin = Vector3.Zero,
+                        VertexData =
+                        [
+                            new GPUSkinVertex { Position = new Vector3(0, 0, 0), UV = new Vector2(0, 0) },
+                            new GPUSkinVertex { Position = new Vector3(10, 0, 0), UV = new Vector2(1, 0) },
+                            new GPUSkinVertex { Position = new Vector3(0, 10, 0), UV = new Vector2(0, 1) }
+                        ]
+                    }
+                }
+            ],
+            NameIndexMap = new LegendaryExplorerCore.Unreal.Collections.UMultiMap<NameReference, int> { { new NameReference("Root"), 0 } },
+            PerPolyBoneKDOPs = [],
+            BoneBreakNames = [],
+            ClothingAssets = []
+        };
+        meshExport.WriteBinary(mesh);
+        return meshExport;
     }
 
     private static VfxPreviewDefinition CreateDefinition()

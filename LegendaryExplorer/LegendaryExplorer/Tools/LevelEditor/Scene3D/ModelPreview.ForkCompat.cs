@@ -16,6 +16,9 @@ public abstract partial class ModelPreviewMaterial<Vertex>
 
     /// <summary>Whether its uniform expressions change with time (fork: frame reuse checks)</summary>
     public virtual bool HasFrameDependentUniforms => false;
+
+    /// <summary>Marks textures referenced by this material as actively used so cache expunging keeps them alive</summary>
+    internal virtual void TouchTextures() { }
 }
 
 internal partial class LEShaderPreviewMaterial
@@ -42,7 +45,7 @@ internal partial class LEShaderPreviewMaterial
     /// </summary>
     internal LEShaderPreviewMaterial CreateEffectOverride(MeshRenderContext renderContext, ExportEntry effectMaterial)
     {
-        var effect = new LEShaderPreviewMaterial(renderContext, effectMaterial, RenderProxy.LightMapType) { Pass = Pass };
+        var effect = new LEShaderPreviewMaterial(renderContext, effectMaterial, RenderProxy.LightMapType);
         effect.RenderProxy.CopyEffectiveParametersFrom(RenderProxy);
         return effect;
     }
@@ -154,12 +157,46 @@ public partial class ModelPreview<TVertex>
                 effectPreview.RenderProxy.CancelPendingShaderLoad();
                 continue;
             }
+            // CanRender already loaded its shaders synchronously; dequeue it so PendingGameShaderLoads doesn't retain it.
+            effectPreview.RenderProxy.CancelPendingShaderLoad();
 
             materialEffectBaselines[materialName] = (ModelPreviewMaterial<TVertex>)(object)material;
             gameShaderMaterials[materialName] = effectPreview;
         }
         if (materialEffectBaselines.Count > 0) InvalidateSectionMaterials();
         return materialEffectBaselines.Count;
+    }
+
+    /// <summary>Marks all textures referenced by this preview's active and baseline materials as in use</summary>
+    internal void TouchTextures()
+    {
+        foreach (ModelPreviewMaterial<TVertex> material in Materials.Values)
+        {
+            material?.TouchTextures();
+        }
+        foreach (ModelPreviewMaterial<TVertex> material in materialEffectBaselines.Values)
+        {
+            material?.TouchTextures();
+        }
+    }
+
+    /// <summary>File paths of packages that own this preview's active or baseline material exports</summary>
+    internal IEnumerable<string> GetReferencedPackagePaths()
+    {
+        foreach (ModelPreviewMaterial<TVertex> material in Materials.Values)
+        {
+            if (material?.MaterialExport?.FileRef?.FilePath is { Length: > 0 } path)
+            {
+                yield return path;
+            }
+        }
+        foreach (ModelPreviewMaterial<TVertex> material in materialEffectBaselines.Values)
+        {
+            if (material?.MaterialExport?.FileRef?.FilePath is { Length: > 0 } path)
+            {
+                yield return path;
+            }
+        }
     }
 
     /// <summary>Restores the materials <see cref="ApplyNamedRvrMaterialEffects"/> replaced</summary>

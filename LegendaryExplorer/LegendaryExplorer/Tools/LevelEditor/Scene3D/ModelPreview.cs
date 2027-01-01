@@ -494,6 +494,15 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         material.MarkGameShadersFailed(e);
     }
 
+    internal override void TouchTextures()
+    {
+        foreach (PreviewTextureCache.TextureEntry texture in TextureMap.Values)
+        {
+            texture?.Touch();
+        }
+        FallbackDiffTexture?.Touch();
+    }
+
     protected override MaterialInstanceConstantLevelEditor CreateMaterial(MeshRenderContext renderContext, ExportEntry export, IMEPackage level)
     {
         return new MaterialRenderProxy(renderContext, export, level);

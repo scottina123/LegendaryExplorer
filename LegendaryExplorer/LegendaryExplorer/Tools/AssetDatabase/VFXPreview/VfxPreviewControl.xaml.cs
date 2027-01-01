@@ -208,8 +208,9 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged, ID
         try
         {
             // Release packages cached from previously previewed VFX before adapting the next export
-            // so browsing many particle systems does not leak open packages in memory.
-            RenderContext.PackageCache?.ReleasePackages();
+            // so browsing many particle systems does not leak open packages in memory, while keeping
+            // any packages referenced by loaded actor meshes alive.
+            RenderContext.ReleaseTransientPackages();
             VfxPreviewDefinition definition = sourceAdapter.CreateDefinition(export, RenderContext.PackageCache);
             RenderContext.Load(definition, fallbackResolver);
             WarningText = RenderContext.RuntimeWarning;
