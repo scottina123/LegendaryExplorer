@@ -559,8 +559,21 @@ public partial class MeshRenderContext : RenderContext
 
                 foreach (ref readonly var label in CollectionsMarshal.AsSpan(ScreenLabels))
                 {
-                    const float labelW = 20;
-                    const float labelH = 12;
+                    if (string.IsNullOrEmpty(label.Text))
+                    {
+                        continue;
+                    }
+
+                    float labelW = 20f;
+                    float labelH = 12f;
+                    if (directWriteFactory is not null)
+                    {
+                        using var layout = new DW.TextLayout(directWriteFactory, label.Text, labelTextFormat, 4096f, 256f);
+                        DW.TextMetrics metrics = layout.Metrics;
+                        labelW = MathF.Max(labelW, MathF.Ceiling(metrics.WidthIncludingTrailingWhitespace) + 8f);
+                        labelH = MathF.Max(labelH, MathF.Ceiling(metrics.Height) + 4f);
+                    }
+
                     var rect = new RawRectangleF(label.X - labelW * 0.5f, label.Y - labelH * 0.5f,
                                                  label.X + labelW * 0.5f, label.Y + labelH * 0.5f);
                     RenderTarget2D.FillRectangle(rect, labelBackgroundBrush);

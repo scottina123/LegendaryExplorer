@@ -1289,7 +1289,7 @@ public partial class MeshRenderer
             if (ShowSocketLabels && MeshContext.WorldToPixel(socketPos, out Vector2 pixel))
             {
                 string label = isSelected ? $"[{socket.DisplayLabel}]" : socket.DisplayLabel;
-                MeshContext.ScreenLabels.Add(new ScreenLabel(pixel.X + 10, pixel.Y - 10, label));
+                MeshContext.ScreenLabels.Add(new ScreenLabel(pixel.X, pixel.Y - 16, label));
             }
         }
 

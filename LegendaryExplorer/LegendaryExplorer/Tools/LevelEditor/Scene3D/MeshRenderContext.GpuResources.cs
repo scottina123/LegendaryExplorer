@@ -51,6 +51,7 @@ public partial class MeshRenderContext
     private RenderTargetView HitBufferResolvedView;
 
     protected D2D.RenderTarget RenderTarget2D;
+    private DW.Factory directWriteFactory;
     private DW.TextFormat statsTextFormat;
     internal static RawColor4 GetErrorTextColor(bool isDarkTheme) =>
         isDarkTheme ? new RawColor4(1, 1, 1, 1) : new RawColor4(0.2f, 0, 0, 1);
@@ -378,22 +379,23 @@ public partial class MeshRenderContext
         statsTextBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(1, 1, 1, 1), new D2D.BrushProperties { Opacity = 1 });
         statsShadowBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(0, 0, 0, 1), new D2D.BrushProperties { Opacity = 1 });
         errorTextBrush = new D2D.SolidColorBrush(RenderTarget2D, GetErrorTextColor(ThemeManager.IsDarkTheme), new D2D.BrushProperties { Opacity = 1 });
-        using var dwFactory = new DW.Factory(DW.FactoryType.Shared);
-        statsTextFormat = new DW.TextFormat(dwFactory, "Verdana", 12)
+        directWriteFactory = new DW.Factory(DW.FactoryType.Shared);
+        statsTextFormat = new DW.TextFormat(directWriteFactory, "Verdana", 12)
         {
             TextAlignment = DW.TextAlignment.Trailing,
             ParagraphAlignment = DW.ParagraphAlignment.Near
         };
-        errorTextFormat = new DW.TextFormat(dwFactory, "Verdana", 18)
+        errorTextFormat = new DW.TextFormat(directWriteFactory, "Verdana", 18)
         {
             TextAlignment = DW.TextAlignment.Leading,
             ParagraphAlignment = DW.ParagraphAlignment.Center,
             WordWrapping = DW.WordWrapping.EmergencyBreak
         };
-        labelTextFormat = new DW.TextFormat(dwFactory, "Verdana", 8)
+        labelTextFormat = new DW.TextFormat(directWriteFactory, "Verdana", 8)
         {
             TextAlignment = DW.TextAlignment.Center,
-            ParagraphAlignment = DW.ParagraphAlignment.Center
+            ParagraphAlignment = DW.ParagraphAlignment.Center,
+            WordWrapping = DW.WordWrapping.NoWrap
         };
         labelTextBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(1, 1, 1, 1), new D2D.BrushProperties { Opacity = 1 });
         labelBackgroundBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(0, 0, 0, 0.65f), new D2D.BrushProperties { Opacity = 1 });
@@ -443,6 +445,8 @@ public partial class MeshRenderContext
         errorTextFormat = null;
         labelTextFormat?.Dispose();
         labelTextFormat = null;
+        directWriteFactory?.Dispose();
+        directWriteFactory = null;
         statsTextBrush?.Dispose();
         statsTextBrush = null;
         statsShadowBrush?.Dispose();
