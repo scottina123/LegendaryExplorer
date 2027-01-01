@@ -6,6 +6,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -34,9 +35,16 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
     /// </summary>
     public (string FilePath, int UIndex)? SelectedResult { get; private set; }
 
+    /// <summary>
+    /// Optional resolved alternate package paths for the selected mesh (for example, SFXWeapon_*.pcc
+    /// packages that contain weapon collapse animations when the chosen usage came from another PCC).
+    /// </summary>
+    public IReadOnlyList<string> SelectedAlternateFilePaths { get; private set; } = [];
+
     private readonly MEGame _game;
     private readonly IMEPackage _package;
     private readonly AssetDB _database = new();
+    private readonly string _initialDbFilter;
 
     #region Loading state (Asset Database tab)
 
@@ -135,10 +143,12 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
 
     public ICommand OKCommand { get; }
 
-    public SkeletalMeshPickerDialog(MEGame game, IMEPackage package, Window owner = null)
+    public SkeletalMeshPickerDialog(MEGame game, IMEPackage package, Window owner = null,
+        string title = null, string initialDbFilter = null, bool startOnAssetDatabaseTab = false)
     {
         _game = game;
         _package = package;
+        _initialDbFilter = initialDbFilter;
         DataContext = this;
         OKCommand = new GenericCommand(AcceptSelection, CanAccept);
 
@@ -153,6 +163,18 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
         }
 
         InitializeComponent();
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            Title = title;
+        }
+        if (startOnAssetDatabaseTab)
+        {
+            SelectedTabIndex = 1;
+        }
+        if (!string.IsNullOrWhiteSpace(_initialDbFilter))
+        {
+            DbFilterBox.Text = _initialDbFilter;
+        }
         PopulateLocalMeshes();
     }
 
@@ -202,7 +224,11 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
             .ToList();
 
         AllDbMeshRecords.AddRange(skeletalMeshes);
-        FilteredDbMeshRecords.AddRange(skeletalMeshes);
+        string initialFilter = DbFilterBox.Text.Trim();
+        FilteredDbMeshRecords.AddRange(
+            string.IsNullOrEmpty(initialFilter)
+                ? skeletalMeshes
+                : skeletalMeshes.Where(m => m.MeshName.Contains(initialFilter, StringComparison.OrdinalIgnoreCase)));
         IsLoading = false;
     }
 
@@ -240,6 +266,7 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
         SelectedUsage = null;
         if (_selectedDbMesh is null) return;
 
+        var usages = new List<MeshUsageItem>();
         foreach (var usage in _selectedDbMesh.Usages)
         {
             if (usage.FileKey < 0 || usage.FileKey >= _database.FileList.Count) continue;
@@ -247,8 +274,18 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
             string contentDir = filePair.DirectoryKey >= 0 && filePair.DirectoryKey < _database.ContentDir.Count
                 ? _database.ContentDir[filePair.DirectoryKey]
                 : string.Empty;
-            UsageItems.Add(new MeshUsageItem(filePair.FileName, contentDir, usage.UIndex));
+            usages.Add(new MeshUsageItem(filePair.FileName, contentDir, usage.UIndex));
         }
+
+        if (_selectedDbMesh.MeshName.Contains("WPN_", StringComparison.OrdinalIgnoreCase))
+        {
+            usages = usages
+                .OrderByDescending(u => u.FileName.StartsWith("SFXWeapon", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(u => u.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        UsageItems.AddRange(usages);
 
         if (UsageItems.Count > 0)
         {
@@ -369,8 +406,38 @@ public partial class SkeletalMeshPickerDialog : NotifyPropertyChangedWindowBase
             }
 
             SelectedResult = (filePath, SelectedUsage.UIndex);
+            SelectedAlternateFilePaths = ResolveAlternateWeaponFilePaths(filePath);
             DialogResult = true;
         }
+    }
+
+    private IReadOnlyList<string> ResolveAlternateWeaponFilePaths(string selectedFilePath)
+    {
+        if (_selectedDbMesh is null
+            || !_selectedDbMesh.MeshName.Contains("WPN_", StringComparison.OrdinalIgnoreCase)
+            || Path.GetFileName(selectedFilePath ?? string.Empty).StartsWith("SFXWeapon", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        string gameRoot = MEDirectories.GetDefaultGamePath(_game);
+        if (gameRoot is null || !Directory.Exists(gameRoot))
+        {
+            return [];
+        }
+
+        var alternates = new List<string>();
+        foreach (MeshUsageItem usage in UsageItems.Where(u => u.FileName.StartsWith("SFXWeapon", StringComparison.OrdinalIgnoreCase)).Take(3))
+        {
+            string match = Directory
+                .GetFiles(gameRoot, $"{usage.FileName}.*", SearchOption.AllDirectories)
+                .FirstOrDefault(f => f.Contains(usage.ContentDir, StringComparison.OrdinalIgnoreCase));
+            if (match is not null && !alternates.Contains(match, StringComparer.OrdinalIgnoreCase))
+            {
+                alternates.Add(match);
+            }
+        }
+        return alternates;
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)

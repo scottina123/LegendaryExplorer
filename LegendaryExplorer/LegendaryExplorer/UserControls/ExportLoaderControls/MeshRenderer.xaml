@@ -710,6 +710,9 @@
                                                         </Style>
                                                     </TextBlock.Style>
                                                 </TextBlock>
+                                                <TextBlock Text="{Binding PreviewAttachmentBadge}" FontSize="10" Foreground="DarkSeaGreen"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding HasPreviewAttachment, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
@@ -760,6 +763,54 @@
                                 <TextBlock Text="{Binding SelectedSocket.MissingBoneMessage}" Foreground="DarkOrange"
                                            FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"
                                            Visibility="{Binding SelectedSocket.IsBoneMissing, Converter={StaticResource BoolToVisibilityConverter}}"/>
+
+                                <Border Padding="6" Margin="0,2,0,8" BorderThickness="1"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button x:Name="ClearSocketAttachmentButton" DockPanel.Dock="Right" Content="Clear" Padding="6,1" FontSize="11"
+                                                    IsEnabled="{Binding SelectedSocket.HasPreviewAttachment}"
+                                                    Click="ClearSocketAttachmentPreview_Click"
+                                                    ToolTip="Remove the temporary preview mesh from this socket"/>
+                                            <TextBlock Text="Preview Attachment (temporary)" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,0,0,2">
+                                            <Button x:Name="AttachWeaponPreviewButton" Content="Weapon…" Padding="7,2" Margin="0,0,4,4"
+                                                    Click="AttachWeaponPreview_Click"
+                                                    ToolTip="Browse weapon skeletal meshes (WPN_) and preview them Normal or Holstered on this socket"/>
+                                            <Button x:Name="AttachSkeletalPreviewButton" Content="Skeletal…" Padding="7,2" Margin="0,0,4,4"
+                                                    Click="AttachSkeletalMeshPreview_Click"
+                                                    ToolTip="Temporarily attach any SkeletalMesh from this package or the Asset Database"/>
+                                            <Button x:Name="AttachStaticPreviewButton" Content="Static…" Padding="7,2" Margin="0,0,0,4"
+                                                    Click="AttachStaticMeshPreview_Click"
+                                                    ToolTip="Temporarily attach any StaticMesh from this package or the Asset Database"/>
+                                        </WrapPanel>
+                                        <StackPanel Visibility="{Binding SelectedSocket.HasPreviewAttachment, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                    Margin="0,2,0,0">
+                                            <DockPanel Margin="0,0,0,4">
+                                                <CheckBox DockPanel.Dock="Right" Content="Show" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                          IsChecked="{Binding SelectedSocket.IsPreviewAttachmentVisible, Mode=TwoWay}"
+                                                          ToolTip="Temporarily show or hide the attached preview mesh"/>
+                                                <TextBlock Text="{Binding SelectedSocket.PreviewAttachmentSummary}" FontSize="11"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding SelectedSocket.PreviewAttachmentSummary}"/>
+                                            </DockPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2"
+                                                        Visibility="{Binding SelectedSocket.CanToggleWeaponHolstered, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock Text="Weapon state:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11"/>
+                                                <RadioButton x:Name="SocketAttachmentNormalRadio" Content="Normal" GroupName="SocketWeaponPose" Margin="0,0,10,0"
+                                                             IsChecked="{Binding SelectedSocket.IsPreviewAttachmentNormal, Mode=TwoWay}"
+                                                             ToolTip="Show the weapon in its normal deployed pose (BasePose / bind pose)"/>
+                                                <RadioButton x:Name="SocketAttachmentHolsteredRadio" Content="Holstered" GroupName="SocketWeaponPose"
+                                                             IsChecked="{Binding SelectedSocket.IsPreviewAttachmentHolstered, Mode=TwoWay}"
+                                                             ToolTip="Show the weapon in its holstered/collapsed pose (WPN_Collapsed)"/>
+                                            </StackPanel>
+                                            <TextBlock Text="No holstered/collapsed pose animation found for this weapon."
+                                                       FontSize="10" Opacity="0.7" TextWrapping="Wrap"
+                                                       Visibility="{Binding SelectedSocket.ShowNoHolsteredPoseHint, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
 
                                 <DockPanel Margin="0,4,0,2">
                                     <Button DockPanel.Dock="Right" Content="Zero" Padding="6,1" FontSize="11"

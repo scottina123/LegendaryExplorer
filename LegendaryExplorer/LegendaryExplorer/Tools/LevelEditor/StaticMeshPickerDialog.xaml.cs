@@ -144,7 +144,7 @@ public partial class StaticMeshPickerDialog : NotifyPropertyChangedWindowBase
 
     public ICommand OKCommand { get; }
 
-    public StaticMeshPickerDialog(MEGame game, IMEPackage package, Window owner = null)
+    public StaticMeshPickerDialog(MEGame game, IMEPackage package, Window owner = null, string title = null)
     {
         _game = game;
         _package = package;
@@ -162,6 +162,10 @@ public partial class StaticMeshPickerDialog : NotifyPropertyChangedWindowBase
         }
 
         InitializeComponent();
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            Title = title;
+        }
         PopulateLocalMeshes();
     }
 

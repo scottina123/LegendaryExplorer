@@ -511,6 +511,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             MeshContext.UseGameShaders = CanUseGameShaders && RenderGameShader;
             MeshContext.Wireframe = false;
+            UpdateSocketAttachmentTransforms();
             MeshContext.RenderPasses(RenderPasses, renderPass =>
             {
                 if (RenderSolid && LEXPreview is not null && CurrentLOD < LEXPreview.LODs.Count)
@@ -530,6 +531,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     GameShaderPreview.Render(renderPass, MeshContext, CurrentLOD);
                 }
                 RenderMorphAttachments(renderPass);
+                RenderSocketAttachments(renderPass);
             });
             RenderMorphRegions();
             if (RenderWireframe && LEXPreview is not null && CurrentLOD < LEXPreview.LODs.Count)
@@ -549,6 +551,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
             }
             RenderMorphAttachmentWireframes();
+            RenderSocketAttachmentWireframes();
             if (IsStaticMesh && ShowCollisionMesh && STMCollisionMesh != null)
             {
                 MeshContext.RenderMeshAsWireframe(STMCollisionMesh);
@@ -983,8 +986,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public override void LoadExport(ExportEntry exportEntry)
         {
             PendingLiveMaterialSelectionName ??= SelectedLiveMaterial?.SourceEntry?.ObjectName.Instanced;
-            bool preserveSocketEditorMode = IsSocketEditorMode && exportEntry != null && ReferenceEquals(exportEntry, CurrentLoadedExport);
+            bool isSameExportReload = exportEntry != null && ReferenceEquals(exportEntry, CurrentLoadedExport);
+            bool preserveSocketEditorMode = IsSocketEditorMode && isSameExportReload;
             int? preservedSocketUIndex = preserveSocketEditorMode ? SelectedSocket?.SocketExport?.UIndex : null;
+            Dictionary<int, SocketPreviewAttachmentSpec> preservedAttachments = isSameExportReload ? CaptureSocketAttachmentSpecs() : null;
             UnloadExport();
             if (exportEntry == null)
                 return;
@@ -992,6 +997,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 _pendingRestoreSocketEditorMode = true;
                 _pendingSelectedSocketUIndex = preservedSocketUIndex;
+            }
+            if (preservedAttachments is not null)
+            {
+                _pendingPreservedSocketAttachments = preservedAttachments;
             }
 
             if (exportEntry.ClassName is "StaticMeshComponent")
@@ -2499,6 +2508,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GameShaderPreview = null;
             ClearLiveMaterialEditor();
             UnloadMorphEditor();
+            DisposeAllSocketAttachments();
             DisposeSocketEditorContext();
             if (SceneViewer is { Context: not null })
             {

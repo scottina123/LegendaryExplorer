@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
@@ -6,6 +7,7 @@ using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.Meshplorer;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore;
+using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -238,6 +240,177 @@ public class MeshplorerSocketEditorTests
         Assert.AreEqual(1.25f, socket.RelativeScale.X, 0.001f);
         Assert.AreEqual(1.25f, socket.RelativeScale.Y, 0.001f);
         Assert.AreEqual(0.75f, socket.RelativeScale.Z, 0.001f);
+    }
+
+    [STATestMethod]
+    public async Task StaticAndWeaponSkeletalAttachmentPreviewsSupportNormalAndHolsteredPoses()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("SocketAttachments.pcc", MEGame.LE3);
+        (ExportEntry charExport, SkeletalMesh charSkm) = CreateSkeletalMesh(package, "HMF_ARM_Miranda_MDL", "Root", "RightHand", "BackHolster");
+        ExportEntry handSocket = package.CreateExport("SkeletalMeshSocket", "SkeletalMeshSocket", parent: charExport);
+        handSocket.WriteProperties(new PropertyCollection
+        {
+            new NameProperty("WeaponHand", "SocketName"),
+            new NameProperty("RightHand", "BoneName"),
+            CommonStructs.Vector3Prop(Vector3.Zero, "RelativeLocation"),
+            CommonStructs.RotatorProp(default, "RelativeRotation")
+        });
+        ExportEntry backSocket = package.CreateExport("SkeletalMeshSocket", "SkeletalMeshSocket", parent: charExport);
+        backSocket.WriteProperties(new PropertyCollection
+        {
+            new NameProperty("WeaponBack", "SocketName"),
+            new NameProperty("BackHolster", "BoneName"),
+            CommonStructs.Vector3Prop(Vector3.Zero, "RelativeLocation"),
+            CommonStructs.RotatorProp(default, "RelativeRotation")
+        });
+        charExport.WriteProperty(new ArrayProperty<ObjectProperty>(
+            [new ObjectProperty(handSocket), new ObjectProperty(backSocket)], "Sockets"));
+
+        // Create a StaticMesh prop in the same package
+        ExportEntry staticProp = package.CreateExport("SM_CoffeeMug", "StaticMesh", indexed: false);
+        staticProp.WriteBinary(StaticMesh.Create());
+
+        // Create a collapsible weapon SkeletalMesh with BasePose and WPN_Collapsed animations
+        (ExportEntry weaponExport, _) = CreateSkeletalMesh(package, "WPN_PSTb_MDL", "Root", "Barrel");
+        ExportEntry animSet = package.CreateExport("WPN_PSTb_Main", "AnimSet", indexed: false);
+        ExportEntry animSetData = package.CreateExport("WPN_PSTb_Main_BioAnimSetData", "BioAnimSetData", indexed: false);
+        animSetData.WriteProperties(new PropertyCollection
+        {
+            new BoolProperty(false, "bAnimRotationOnly"),
+            new ArrayProperty<NameProperty>([new NameProperty("Root"), new NameProperty("Barrel")], "TrackBoneNames")
+        });
+        ExportEntry basePoseSeq = CreateWeaponAnimSequence(package, animSetData, "BasePose", "Barrel", new Vector3(10, 0, 5));
+        ExportEntry collapsedSeq = CreateWeaponAnimSequence(package, animSetData, "WPN_Collapsed", "Barrel", new Vector3(2, 0, 1));
+        animSet.WriteProperty(new ArrayProperty<ObjectProperty>(
+            [new ObjectProperty(basePoseSeq), new ObjectProperty(collapsedSeq)], "Sequences"));
+        ExportEntry weaponSmc = package.CreateExport("WeaponMesh", "SkeletalMeshComponent", indexed: false);
+        weaponSmc.WriteProperties(new PropertyCollection
+        {
+            new ObjectProperty(weaponExport, "SkeletalMesh"),
+            new ArrayProperty<ObjectProperty>([new ObjectProperty(animSet)], "AnimSets")
+        });
+
+        byte[] charDataBefore = charExport.Data.ToArray();
+        byte[] handSocketDataBefore = handSocket.Data.ToArray();
+
+        using var renderer = new MeshRenderer { AllowSocketEditing = true };
+        Assert.IsNotNull(renderer.FindName("AttachWeaponPreviewButton"));
+        Assert.IsNotNull(renderer.FindName("AttachSkeletalPreviewButton"));
+        Assert.IsNotNull(renderer.FindName("AttachStaticPreviewButton"));
+        Assert.IsNotNull(renderer.FindName("ClearSocketAttachmentButton"));
+        Assert.IsNotNull(renderer.FindName("SocketAttachmentNormalRadio"));
+        Assert.IsNotNull(renderer.FindName("SocketAttachmentHolsteredRadio"));
+
+        AttachMeshForSocketEditor(renderer, charExport, charSkm);
+        renderer.IsSocketEditorMode = true;
+
+        SkeletalMeshSocketItem handItem = renderer.Sockets[0];
+        SkeletalMeshSocketItem backItem = renderer.Sockets[1];
+
+        // 1. Attach StaticMesh to hand socket
+        Assert.IsTrue(await renderer.AttachPreviewMeshToSocketAsync(handItem, null, staticProp.UIndex));
+        Assert.IsTrue(handItem.HasPreviewAttachment);
+        Assert.IsFalse(handItem.CanToggleWeaponHolstered);
+        Assert.IsFalse(handItem.ShowNoHolsteredPoseHint);
+        StringAssert.Contains(handItem.PreviewAttachmentSummary, "SM_CoffeeMug");
+
+        // 2. Attach collapsible weapon to back socket and toggle Normal <-> Holstered
+        Assert.IsTrue(await renderer.AttachPreviewMeshToSocketAsync(backItem, null, weaponExport.UIndex));
+        Assert.IsTrue(backItem.HasPreviewAttachment);
+        Assert.IsTrue(backItem.CanToggleWeaponHolstered);
+        Assert.IsTrue(backItem.IsPreviewAttachmentNormal);
+        Assert.IsFalse(backItem.IsPreviewAttachmentHolstered);
+        StringAssert.Contains(backItem.PreviewAttachmentBadge, "[Normal]");
+
+        Vector3 normalBarrelPos = backItem.PreviewAttachment.ActivePosePlayer.BoneComponentSpaceTransforms[1].Translation;
+
+        backItem.IsPreviewAttachmentHolstered = true;
+        Assert.IsTrue(backItem.IsPreviewAttachmentHolstered);
+        Assert.IsFalse(backItem.IsPreviewAttachmentNormal);
+        StringAssert.Contains(backItem.PreviewAttachmentBadge, "[Holstered]");
+
+        Vector3 holsteredBarrelPos = backItem.PreviewAttachment.ActivePosePlayer.BoneComponentSpaceTransforms[1].Translation;
+        Assert.IsGreaterThan(1f, Vector3.Distance(normalBarrelPos, holsteredBarrelPos),
+            "Holstered weapon pose must fold the weapon bones relative to the Normal pose.");
+
+        // Temporary preview attachments must never mutate the character mesh or socket exports.
+        CollectionAssert.AreEqual(charDataBefore, charExport.Data.ToArray());
+        CollectionAssert.AreEqual(handSocketDataBefore, handSocket.Data.ToArray());
+
+        handItem.ClearPreviewAttachment();
+        Assert.IsFalse(handItem.HasPreviewAttachment);
+    }
+
+    [TestMethod]
+    public void WeaponPoseResolverFallsBackToExternalWeaponPackageWhenMeshPackageHasNoAnims()
+    {
+        string altWeaponPath = Path.Combine(Path.GetTempPath(), $"SFXWeapon_TestPistol_{Guid.NewGuid():N}.pcc");
+        try
+        {
+            using (IMEPackage weaponPkg = MEPackageHandler.CreateMemoryEmptyPackage(altWeaponPath, MEGame.LE3))
+            {
+                (ExportEntry altWeaponMesh, _) = CreateSkeletalMesh(weaponPkg, "WPN_PSTz_MDL", "Root", "Slide");
+                ExportEntry animSet = weaponPkg.CreateExport("WPN_PSTz_Main", "AnimSet", indexed: false);
+                ExportEntry animSetData = weaponPkg.CreateExport("WPN_PSTz_Main_BioAnimSetData", "BioAnimSetData", indexed: false);
+                animSetData.WriteProperties(new PropertyCollection
+                {
+                    new BoolProperty(false, "bAnimRotationOnly"),
+                    new ArrayProperty<NameProperty>([new NameProperty("Root"), new NameProperty("Slide")], "TrackBoneNames")
+                });
+                ExportEntry collapsedSeq = CreateWeaponAnimSequence(weaponPkg, animSetData, "WPN_Collapsed", "Slide", new Vector3(1, 0, 0));
+                animSet.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(collapsedSeq)], "Sequences"));
+                ExportEntry smc = weaponPkg.CreateExport("WeaponMesh", "SkeletalMeshComponent", indexed: false);
+                smc.WriteProperties(new PropertyCollection
+                {
+                    new ObjectProperty(altWeaponMesh, "SkeletalMesh"),
+                    new ArrayProperty<ObjectProperty>([new ObjectProperty(animSet)], "AnimSets")
+                });
+                weaponPkg.Save(altWeaponPath);
+            }
+
+            using IMEPackage levelPkg = MEPackageHandler.CreateMemoryEmptyPackage("CutsceneNoWeaponAnims.pcc", MEGame.LE3);
+            (ExportEntry levelWeaponMesh, SkeletalMesh levelWeaponSkm) = CreateSkeletalMesh(levelPkg, "WPN_PSTz_MDL", "Root", "Slide");
+
+            ResolvedWeaponPoses resolved = SocketWeaponPoseResolver.ResolveWeaponPoses(
+                levelWeaponMesh,
+                levelWeaponSkm,
+                [altWeaponPath]);
+
+            Assert.IsTrue(resolved.IsWeaponMesh);
+            Assert.IsTrue(resolved.HasHolsteredPose);
+            Assert.AreEqual("WPN_Collapsed", resolved.HolsteredSequenceName);
+        }
+        finally
+        {
+            if (File.Exists(altWeaponPath)) File.Delete(altWeaponPath);
+        }
+    }
+
+    private static ExportEntry CreateWeaponAnimSequence(IMEPackage package, ExportEntry animSetData, string sequenceName, string childBoneName, Vector3 childPos)
+    {
+        ExportEntry export = package.CreateExport($"WPN_Anim_{sequenceName}", "AnimSequence", indexed: false);
+        var sequence = new AnimSequence
+        {
+            Export = export,
+            Name = sequenceName,
+            SequenceLength = 0.1f,
+            NumFrames = 2,
+            RateScale = 1f,
+            Bones = ["Root", childBoneName],
+            RawAnimationData =
+            [
+                new AnimTrack { Positions = [Vector3.Zero], Rotations = [Quaternion.Identity] },
+                new AnimTrack { Positions = [childPos], Rotations = [Quaternion.Identity] }
+            ],
+            CompressedAnimationData = []
+        };
+        var props = new PropertyCollection
+        {
+            new ObjectProperty(animSetData, "m_pBioAnimSetData")
+        };
+        sequence.UpdateProps(props, MEGame.LE3);
+        export.WritePropertiesAndBinary(props, sequence);
+        return export;
     }
 
     [STATestMethod]

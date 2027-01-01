@@ -112,6 +112,7 @@ public sealed class SkeletalMeshSocketItem : NotifyPropertyChangedBase, IHitProx
     private Vector3 _relativeLocation;
     private Rotator _relativeRotation;
     private Vector3 _relativeScale;
+    private SocketPreviewAttachment _previewAttachment;
 
     internal SkeletalMeshSocketItem(MeshRenderer owner, ExportEntry socketExport)
     {
@@ -198,6 +199,113 @@ public sealed class SkeletalMeshSocketItem : NotifyPropertyChangedBase, IHitProx
         : $"Bone: {_boneName.Instanced}";
 
     public string ExportSummary => $"#{SocketExport.UIndex}";
+
+    public SocketPreviewAttachment PreviewAttachment => _previewAttachment;
+
+    public bool HasPreviewAttachment => _previewAttachment is not null;
+
+    public string PreviewAttachmentSummary => _previewAttachment is null
+        ? null
+        : $"{_previewAttachment.DisplayName} ({_previewAttachment.MeshClassName})";
+
+    public string PreviewAttachmentBadge
+    {
+        get
+        {
+            if (_previewAttachment is null) return null;
+            string poseTag = _previewAttachment.HasHolsteredPose
+                ? (_previewAttachment.IsHolstered ? " [Holstered]" : " [Normal]")
+                : string.Empty;
+            string hiddenTag = _previewAttachment.IsVisible ? string.Empty : " (hidden)";
+            return $"Preview: {_previewAttachment.DisplayName}{poseTag}{hiddenTag}";
+        }
+    }
+
+    public bool CanToggleWeaponHolstered => _previewAttachment?.HasHolsteredPose == true;
+
+    public bool ShowNoHolsteredPoseHint => _previewAttachment is { IsWeaponMesh: true, HasHolsteredPose: false };
+
+    public bool IsPreviewAttachmentVisible
+    {
+        get => _previewAttachment?.IsVisible ?? true;
+        set
+        {
+            if (_previewAttachment is null || _previewAttachment.IsVisible == value) return;
+            _previewAttachment.IsVisible = value;
+            OnPropertyChanged(nameof(IsPreviewAttachmentVisible));
+            OnPropertyChanged(nameof(PreviewAttachmentBadge));
+            _owner.SceneViewer?.MarkRenderDirty();
+        }
+    }
+
+    public bool IsPreviewAttachmentNormal
+    {
+        get => _previewAttachment is not null && !_previewAttachment.IsHolstered;
+        set
+        {
+            if (value) SetPreviewAttachmentHolstered(false);
+        }
+    }
+
+    public bool IsPreviewAttachmentHolstered
+    {
+        get => _previewAttachment is not null && _previewAttachment.IsHolstered;
+        set
+        {
+            if (value) SetPreviewAttachmentHolstered(true);
+        }
+    }
+
+    public void SetPreviewAttachmentHolstered(bool holstered)
+    {
+        if (_previewAttachment is null || !_previewAttachment.HasHolsteredPose || _previewAttachment.IsHolstered == holstered)
+        {
+            return;
+        }
+
+        _previewAttachment.IsHolstered = holstered;
+        _owner.ApplySocketAttachmentPose(_previewAttachment);
+        OnPropertyChanged(nameof(IsPreviewAttachmentNormal));
+        OnPropertyChanged(nameof(IsPreviewAttachmentHolstered));
+        OnPropertyChanged(nameof(PreviewAttachmentBadge));
+    }
+
+    internal void SetPreviewAttachment(SocketPreviewAttachment attachment)
+    {
+        if (ReferenceEquals(_previewAttachment, attachment))
+        {
+            return;
+        }
+
+        _previewAttachment?.Dispose();
+        _previewAttachment = attachment;
+        NotifyPreviewAttachmentChanged();
+    }
+
+    public void ClearPreviewAttachment()
+    {
+        if (_previewAttachment is null)
+        {
+            return;
+        }
+
+        _previewAttachment.Dispose();
+        _previewAttachment = null;
+        NotifyPreviewAttachmentChanged();
+    }
+
+    private void NotifyPreviewAttachmentChanged()
+    {
+        OnPropertyChanged(nameof(PreviewAttachment));
+        OnPropertyChanged(nameof(HasPreviewAttachment));
+        OnPropertyChanged(nameof(PreviewAttachmentSummary));
+        OnPropertyChanged(nameof(PreviewAttachmentBadge));
+        OnPropertyChanged(nameof(CanToggleWeaponHolstered));
+        OnPropertyChanged(nameof(ShowNoHolsteredPoseHint));
+        OnPropertyChanged(nameof(IsPreviewAttachmentVisible));
+        OnPropertyChanged(nameof(IsPreviewAttachmentNormal));
+        OnPropertyChanged(nameof(IsPreviewAttachmentHolstered));
+    }
 
     public Vector3 RelativeLocation
     {
@@ -855,6 +963,7 @@ public partial class MeshRenderer
         bool restoreMode = _pendingRestoreSocketEditorMode;
         _pendingSelectedSocketUIndex = null;
         _pendingRestoreSocketEditorMode = false;
+        DisposeAllSocketAttachments();
         ClearSocketHitProxies();
         Sockets.ClearEx();
         SocketMeshBoneNames.ClearEx();
@@ -876,6 +985,7 @@ public partial class MeshRenderer
         }
 
         PopulateSocketsFromExport(previousSelectedUIndex);
+        RestorePreservedSocketAttachments();
         if (restoreMode && ShowSocketEditorToggle)
         {
             IsSocketEditorMode = true;
@@ -894,9 +1004,13 @@ public partial class MeshRenderer
         }
 
         int? previousSelectedUIndex = SelectedSocket?.SocketExport?.UIndex;
+        Dictionary<int, SocketPreviewAttachmentSpec> specs = CaptureSocketAttachmentSpecs();
+        DisposeAllSocketAttachments();
         ClearSocketHitProxies();
         Sockets.ClearEx();
         PopulateSocketsFromExport(previousSelectedUIndex);
+        _pendingPreservedSocketAttachments = specs;
+        RestorePreservedSocketAttachments();
         OnPropertyChanged(nameof(SocketEditorHeaderSubtitle));
         UpdateSocketEditorViewportState();
     }
@@ -938,6 +1052,7 @@ public partial class MeshRenderer
 
     private void UnloadSocketEditor()
     {
+        DisposeAllSocketAttachments();
         ClearSocketHitProxies();
         Sockets.ClearEx();
         SocketMeshBoneNames.ClearEx();
@@ -947,6 +1062,7 @@ public partial class MeshRenderer
         _draggedSocketItem = null;
         _pendingRestoreSocketEditorMode = false;
         _pendingSelectedSocketUIndex = null;
+        _pendingPreservedSocketAttachments = null;
         SelectedSocket = null;
         if (SocketRenderContext is not null)
         {
@@ -1175,6 +1291,7 @@ public partial class MeshRenderer
                 meshExport.WriteProperties(meshProps);
             }
 
+            item.ClearPreviewAttachment();
             SocketRenderContext?.RemoveHitProxy(item);
             Sockets.RemoveAt(index);
 
