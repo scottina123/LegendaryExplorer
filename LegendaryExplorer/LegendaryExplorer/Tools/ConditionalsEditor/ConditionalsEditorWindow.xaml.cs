@@ -26,6 +26,7 @@ using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.UnrealScript;
@@ -613,9 +614,73 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             GraphViewControl.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(GraphView_OnEdited));
             GraphViewControl.AddHandler(ConditionDragDropBehavior.NodeDroppedEvent, new RoutedEventHandler(GraphView_OnEdited));
             NodeViewControl.GraphModified += NodeView_OnGraphModified;
+            PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
 
             ConditionalEditorViewMode initialMode = ResolveInitialViewMode();
             ApplyViewMode(initialMode, saveSetting: false);
+        }
+
+        private void OnUserPlotLabelChanged(MEGame changedGame, PlotElementType elementType, int plotId)
+        {
+            if (_isClosing || !IsFileLoaded || !PlotElementLabelHelper.MatchesGame(CurrentGame, changedGame))
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                if (_isClosing || !IsFileLoaded)
+                {
+                    return;
+                }
+
+                if (elementType == PlotElementType.Conditional)
+                {
+                    bool matchedSelected = false;
+                    foreach (CondListEntry entry in Conditionals.Where(c => c.ID == plotId))
+                    {
+                        entry.RefreshPlotLabelInfo();
+                        if (ReferenceEquals(entry, _selectedCond))
+                        {
+                            matchedSelected = true;
+                        }
+                    }
+
+                    if (matchedSelected)
+                    {
+                        SyncLabelTextBox();
+                    }
+
+                    if (HasConditionalsFilterText)
+                    {
+                        RefreshConditionalsFilter();
+                    }
+                    return;
+                }
+
+                if (elementType is PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState
+                    or PlotElementType.Integer or PlotElementType.Float)
+                {
+                    foreach (CondListEntry entry in Conditionals)
+                    {
+                        entry.NodeGraphViewModel?.RefreshPlotLabels(changedGame, elementType, plotId);
+                        entry.GraphViewModel?.RefreshPlotLabels(changedGame, elementType, plotId);
+                        if (entry.DraftGraphViewModel != null && !ReferenceEquals(entry.DraftGraphViewModel, entry.GraphViewModel))
+                        {
+                            entry.DraftGraphViewModel.RefreshPlotLabels(changedGame, elementType, plotId);
+                        }
+                    }
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Apply);
+            }
         }
 
         private void HexBox_InsertActiveChanged(object sender, EventArgs e)
@@ -1864,6 +1929,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
 
             _isClosing = true;
+            PlotDatabases.UserPlotLabelChanged -= OnUserPlotLabelChanged;
+            foreach (CondListEntry entry in Conditionals)
+            {
+                entry.NodeGraphViewModel?.DisposeSubscriptions();
+            }
             DisposePackageResources();
             RecentsController?.Dispose();
             hexBox = null;

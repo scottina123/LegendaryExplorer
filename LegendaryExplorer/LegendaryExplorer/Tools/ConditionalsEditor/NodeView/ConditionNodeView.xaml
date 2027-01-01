@@ -22,8 +22,12 @@
 
         <!-- NodeView Converters -->
         <local:ComparisonOperatorLabelConverter x:Key="ComparisonOperatorLabelConverter"/>
+        <local:ExpressionKindListConverter x:Key="ExpressionKindListConverter"/>
+        <local:ExpressionKindLabelConverter x:Key="ExpressionKindLabelConverter"/>
+        <local:ArithmeticOperatorLabelConverter x:Key="ArithmeticOperatorLabelConverter"/>
         <local:ZoomPercentConverter x:Key="ZoomPercentConverter"/>
         <local:NonEmptyStringToVisibilityConverter x:Key="NonEmptyStringToVisConverter"/>
+        <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisConverter"/>
         <local:PlotPathLeafNameConverter x:Key="PlotPathLeafNameConverter"/>
         <local:PlotPathPrefixConverter x:Key="PlotPathPrefixConverter"/>
 
@@ -152,6 +156,26 @@
             </Setter>
         </Style>
 
+        <Style x:Key="NodeSubtleLabelActionButton" TargetType="Button" BasedOn="{StaticResource NodeIconButton}">
+            <Setter Property="Opacity" Value="0.55"/>
+            <Setter Property="Padding" Value="4,2"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="1.0"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="NodeSmallActionButton" TargetType="Button" BasedOn="{StaticResource CanvasToolbarButton}">
+            <Setter Property="Background" Value="#252936"/>
+            <Setter Property="BorderBrush" Value="#3E4558"/>
+            <Setter Property="Foreground" Value="#D7DEEE"/>
+            <Setter Property="Padding" Value="6,2"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="MinHeight" Value="22"/>
+        </Style>
+
         <Style x:Key="NodeDeleteIconButton" TargetType="Button" BasedOn="{StaticResource NodeIconButton}">
             <Setter Property="Content" Value="✕"/>
             <Setter Property="ToolTip" Value="Delete node (Del)"/>
@@ -271,6 +295,14 @@
                 <MenuItem Header="Raw Expression" Click="NodeContextMenu_AddOrBranch_Click" Tag="RawExpression"/>
             </MenuItem>
             <Separator Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Set Semantic Label..."
+                      Click="NodeContextMenu_SetSemanticLabel_Click"
+                      Visibility="{Binding DataContext.IsLeaf, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Clear Semantic Label"
+                      Click="NodeContextMenu_ClearSemanticLabel_Click"
+                      IsEnabled="{Binding DataContext.LeafModel.HasUserPlotLabel, FallbackValue=False}"
+                      Visibility="{Binding DataContext.IsLeaf, Converter={StaticResource BoolToVisConverter}}"/>
+            <Separator Visibility="{Binding DataContext.IsLeaf, Converter={StaticResource BoolToVisConverter}}"/>
             <MenuItem Header="Swap True / False Outputs (Invert)"
                       Command="{Binding Tag.SwapTrueFalseCommand}"
                       CommandParameter="{Binding DataContext}"
@@ -361,17 +393,115 @@
                             ToolTip="Search Asset Database / Plot Database"
                             Click="PickPlotForNode_Click"/>
                 </Grid>
-                <TextBlock Text="{Binding PlotPath, Converter={StaticResource PlotPathLeafNameConverter}}"
-                           FontSize="11.5" FontWeight="SemiBold" Margin="2,2,0,0"
-                           Foreground="{StaticResource NodeTextBrush}"
-                           TextWrapping="Wrap" MaxWidth="360"
-                           ToolTip="{Binding PlotPath}"
-                           Visibility="{Binding PlotPath, Converter={StaticResource NonEmptyStringToVisConverter}}"/>
-                <TextBlock Text="{Binding PlotPath, Converter={StaticResource PlotPathPrefixConverter}}"
+                <!-- Display mode: semantic label (or leaf name) + subtle edit/clear actions -->
+                <Grid Margin="2,2,0,0"
+                      Background="Transparent"
+                      ToolTip="{Binding PlotLabelToolTip}"
+                      PreviewMouseLeftButtonDown="PlotTitle_PreviewMouseLeftButtonDown"
+                      Visibility="{Binding IsEditingSemanticLabel, Converter={StaticResource InverseBoolToVisConverter}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <fa:ImageAwesome Grid.Column="0"
+                                     Icon="Solid_Tag"
+                                     Width="9.5" Height="9.5"
+                                     Foreground="#7DD3FC"
+                                     VerticalAlignment="Top"
+                                     Margin="0,3,5,0"
+                                     Visibility="{Binding HasUserPlotLabel, Converter={StaticResource BoolToVisConverter}}"/>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding DisplayTitle}"
+                               FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{StaticResource NodeTextBrush}"
+                               TextWrapping="Wrap" MaxWidth="310"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="4,-1,0,0">
+                        <Button Style="{StaticResource NodeSubtleLabelActionButton}"
+                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                ToolTip="Set semantic label (double-click title to edit)"
+                                Click="BeginEditPlotLabel_Click">
+                            <fa:ImageAwesome Icon="Solid_PencilAlt" Width="9.5" Height="9.5"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
+                        <Button Style="{StaticResource NodeSubtleLabelActionButton}"
+                                Margin="1,0,0,0"
+                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                ToolTip="Clear semantic label (revert to BioWare / Plot Database fallback)"
+                                Visibility="{Binding HasUserPlotLabel, Converter={StaticResource BoolToVisConverter}}"
+                                Click="ClearPlotLabel_Click">
+                            <fa:ImageAwesome Icon="Solid_Undo" Width="9.5" Height="9.5"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <!-- Inline semantic label editor -->
+                <Grid Margin="2,2,0,0"
+                      Visibility="{Binding IsEditingSemanticLabel, Converter={StaticResource BoolToVisConverter}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid Grid.Column="0">
+                        <TextBox Style="{StaticResource NodeTextBox}"
+                                 Tag="SemanticLabelEditor"
+                                 MinWidth="150" MaxWidth="310"
+                                 FontSize="11.5"
+                                 local:ConditionNodeInlineEditing.IsEditor="True"
+                                 Text="{Binding SemanticLabelDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Enter a semantic label and press Enter (leave blank to clear, Esc to cancel)"
+                                 IsVisibleChanged="SemanticLabelEditor_IsVisibleChanged"
+                                 PreviewKeyDown="SemanticLabelEditor_PreviewKeyDown"
+                                 LostKeyboardFocus="SemanticLabelEditor_LostKeyboardFocus"/>
+                        <TextBlock Text="Semantic label (blank to clear)..."
+                                   FontSize="10.5"
+                                   Foreground="#6F788A"
+                                   Margin="7,0,6,0"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SemanticLabelDraft}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding SemanticLabelDraft}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                    <Button Grid.Column="1"
+                            Style="{StaticResource NodeIconButton}"
+                            Tag="SemanticLabelEditorAction"
+                            Focusable="False"
+                            Padding="4,2" Margin="3,0,0,0"
+                            local:ConditionNodeInlineEditing.IsEditor="True"
+                            ToolTip="Save semantic label (Enter)"
+                            Click="CommitEditPlotLabel_Click">
+                        <fa:ImageAwesome Icon="Solid_Check" Width="9.5" Height="9.5" Foreground="#4ADE80"/>
+                    </Button>
+                    <Button Grid.Column="2"
+                            Style="{StaticResource NodeIconButton}"
+                            Tag="SemanticLabelEditorAction"
+                            Focusable="False"
+                            Padding="4,2" Margin="1,0,0,0"
+                            local:ConditionNodeInlineEditing.IsEditor="True"
+                            ToolTip="Cancel (Esc)"
+                            Click="CancelEditPlotLabel_Click">
+                        <fa:ImageAwesome Icon="Solid_Times" Width="9.5" Height="9.5" Foreground="#F87171"/>
+                    </Button>
+                </Grid>
+                <TextBlock Text="{Binding DisplaySubtitle}"
                            FontSize="9.5" Margin="2,0,0,0"
                            Foreground="{StaticResource NodeMutedTextBrush}"
                            TextWrapping="Wrap" MaxWidth="360"
-                           Visibility="{Binding PlotPath, Converter={StaticResource NonEmptyStringToVisConverter}}"/>
+                           ToolTip="{Binding PlotLabelToolTip}"
+                           Visibility="{Binding DisplaySubtitle, Converter={StaticResource NonEmptyStringToVisConverter}}"/>
             </StackPanel>
         </DataTemplate>
 
@@ -419,17 +549,65 @@
         </DataTemplate>
 
         <DataTemplate DataType="{x:Type graphView:ArithmeticExpressionViewModel}">
-            <Border Background="#1B1E26" BorderBrush="#3E4556" BorderThickness="1" CornerRadius="4" Padding="5,4" Margin="0,2">
+            <Border Background="#191C24" BorderBrush="#3E4556" BorderThickness="1" CornerRadius="4" Padding="6,5" Margin="0,2">
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                        <ComboBox Style="{StaticResource NodeComboBox}" MinWidth="68"
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox Grid.Column="0" Style="{StaticResource NodeComboBox}" MinWidth="92"
                                   local:ConditionNodeInlineEditing.IsEditor="True"
                                   ItemsSource="{Binding Source={StaticResource ArithmeticOperatorListConverter}, Converter={StaticResource ArithmeticOperatorListConverter}}"
-                                  SelectedItem="{Binding Operator, Mode=TwoWay}"/>
-                        <TextBlock Text="Arithmetic" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0"
-                                   Foreground="{StaticResource NodeMutedTextBrush}"/>
-                    </StackPanel>
-                    <ItemsControl ItemsSource="{Binding Operands}" Margin="6,0,0,0"/>
+                                  SelectedItem="{Binding Operator, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource ArithmeticOperatorLabelConverter}}" FontSize="11.5"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Grid.Column="2"
+                                Style="{StaticResource NodeSmallActionButton}"
+                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                Content="+ Add ▾"
+                                ToolTip="Add another element to this math expression"
+                                Click="AddArithmeticOperandMenu_Click"/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Operands}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#212530" BorderBrush="#33394A" BorderThickness="1" CornerRadius="4" Padding="5,4" Margin="0,3,0,0">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox Grid.Column="0" Style="{StaticResource NodeComboBox}" MinWidth="74" MinHeight="22" Padding="5,1" FontSize="11"
+                                                      local:ConditionNodeInlineEditing.IsEditor="True"
+                                                      ItemsSource="{Binding Source={StaticResource ExpressionKindListConverter}, Converter={StaticResource ExpressionKindListConverter}}"
+                                                      SelectedItem="{Binding Kind, Mode=OneWay}"
+                                                      SelectionChanged="ArithmeticOperandKind_SelectionChanged">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Converter={StaticResource ExpressionKindLabelConverter}}" FontSize="11"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                            <Button Grid.Column="2"
+                                                    Style="{StaticResource NodeDeleteIconButton}"
+                                                    ToolTip="Remove element"
+                                                    local:ConditionNodeInlineEditing.IsEditor="True"
+                                                    Click="RemoveArithmeticOperand_Click"/>
+                                        </Grid>
+                                        <ContentPresenter Content="{Binding}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -627,25 +805,124 @@
                             <Grid>
                                 <!-- 1) LEAF CONDITION BODY (Full readable Plot Flag Name + wrapped namespace + op/value) -->
                                 <StackPanel Visibility="{Binding IsLeaf, Converter={StaticResource BoolToVisConverter}}">
-                                    <!-- Prominent leaf flag name (never truncated!) -->
-                                    <TextBlock Text="{Binding LeafModel.PlotPath, Converter={StaticResource PlotPathLeafNameConverter}}"
-                                               FontSize="12.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource NodeTextBrush}"
-                                               TextWrapping="Wrap"
-                                               MaxWidth="290"
-                                               ToolTip="{Binding LeafModel.PlotPath}"/>
-                                    <!-- Full category prefix wrapped cleanly below -->
-                                    <TextBlock Text="{Binding LeafModel.PlotPath, Converter={StaticResource PlotPathPrefixConverter}}"
+                                    <!-- Display mode: semantic label (or BioWare leaf flag name) + subtle edit/clear actions -->
+                                    <Grid Margin="0,0,0,1"
+                                          Background="Transparent"
+                                          ToolTip="{Binding LeafModel.PlotLabelToolTip}"
+                                          PreviewMouseLeftButtonDown="PlotTitle_PreviewMouseLeftButtonDown"
+                                          Visibility="{Binding LeafModel.IsEditingSemanticLabel, Converter={StaticResource InverseBoolToVisConverter}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <fa:ImageAwesome Grid.Column="0"
+                                                         Icon="Solid_Tag"
+                                                         Width="10" Height="10"
+                                                         Foreground="#7DD3FC"
+                                                         VerticalAlignment="Top"
+                                                         Margin="0,3,5,0"
+                                                         Visibility="{Binding LeafModel.HasUserPlotLabel, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding LeafModel.DisplayTitle}"
+                                                   FontSize="12.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource NodeTextBrush}"
+                                                   TextWrapping="Wrap"
+                                                   MaxWidth="255"/>
+                                        <StackPanel Grid.Column="2"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Top"
+                                                    Margin="4,-1,0,0">
+                                            <Button Style="{StaticResource NodeSubtleLabelActionButton}"
+                                                    local:ConditionNodeInlineEditing.IsEditor="True"
+                                                    ToolTip="Set semantic label (double-click title to edit)"
+                                                    Click="BeginEditPlotLabel_Click">
+                                                <fa:ImageAwesome Icon="Solid_PencilAlt" Width="10" Height="10"
+                                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                            </Button>
+                                            <Button Style="{StaticResource NodeSubtleLabelActionButton}"
+                                                    Margin="1,0,0,0"
+                                                    local:ConditionNodeInlineEditing.IsEditor="True"
+                                                    ToolTip="Clear semantic label (revert to BioWare / Plot Database fallback)"
+                                                    Visibility="{Binding LeafModel.HasUserPlotLabel, Converter={StaticResource BoolToVisConverter}}"
+                                                    Click="ClearPlotLabel_Click">
+                                                <fa:ImageAwesome Icon="Solid_Undo" Width="10" Height="10"
+                                                                 Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                    <!-- Inline semantic label editor -->
+                                    <Grid Margin="0,0,0,2"
+                                          Visibility="{Binding LeafModel.IsEditingSemanticLabel, Converter={StaticResource BoolToVisConverter}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0">
+                                            <TextBox Style="{StaticResource NodeTextBox}"
+                                                     Tag="SemanticLabelEditor"
+                                                     MinWidth="170" MaxWidth="260"
+                                                     local:ConditionNodeInlineEditing.IsEditor="True"
+                                                     Text="{Binding LeafModel.SemanticLabelDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip="Enter a semantic label and press Enter (leave blank to clear, Esc to cancel)"
+                                                     IsVisibleChanged="SemanticLabelEditor_IsVisibleChanged"
+                                                     PreviewKeyDown="SemanticLabelEditor_PreviewKeyDown"
+                                                     LostKeyboardFocus="SemanticLabelEditor_LostKeyboardFocus"/>
+                                            <TextBlock Text="Semantic label (blank to clear)..."
+                                                       FontSize="11"
+                                                       Foreground="#6F788A"
+                                                       Margin="7,0,6,0"
+                                                       VerticalAlignment="Center"
+                                                       IsHitTestVisible="False">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding LeafModel.SemanticLabelDraft}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LeafModel.SemanticLabelDraft}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource NodeIconButton}"
+                                                Tag="SemanticLabelEditorAction"
+                                                Focusable="False"
+                                                Padding="5,3" Margin="3,0,0,0"
+                                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                                ToolTip="Save semantic label (Enter)"
+                                                Click="CommitEditPlotLabel_Click">
+                                            <fa:ImageAwesome Icon="Solid_Check" Width="10" Height="10" Foreground="#4ADE80"/>
+                                        </Button>
+                                        <Button Grid.Column="2"
+                                                Style="{StaticResource NodeIconButton}"
+                                                Tag="SemanticLabelEditorAction"
+                                                Focusable="False"
+                                                Padding="5,3" Margin="1,0,0,0"
+                                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                                ToolTip="Cancel (Esc)"
+                                                Click="CancelEditPlotLabel_Click">
+                                            <fa:ImageAwesome Icon="Solid_Times" Width="10" Height="10" Foreground="#F87171"/>
+                                        </Button>
+                                    </Grid>
+                                    <!-- Full category prefix (or BioWare / Plot DB fallback path when a semantic label is set) -->
+                                    <TextBlock Text="{Binding LeafModel.DisplaySubtitle}"
                                                FontSize="10"
                                                Foreground="{StaticResource NodeMutedTextBrush}"
                                                TextWrapping="Wrap"
                                                MaxWidth="290"
-                                               Margin="0,1,0,7"
-                                               Visibility="{Binding LeafModel.PlotPath, Converter={StaticResource NonEmptyStringToVisConverter}}"
-                                               ToolTip="{Binding LeafModel.PlotPath}"/>
+                                               Margin="0,1,0,2"
+                                               Visibility="{Binding LeafModel.DisplaySubtitle, Converter={StaticResource NonEmptyStringToVisConverter}}"
+                                               ToolTip="{Binding LeafModel.PlotLabelToolTip}"/>
 
-                                    <Grid Margin="0,2,0,0">
+                                    <Grid Margin="0,6,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="8"/>
@@ -679,19 +956,125 @@
 
                                 <!-- 2) EXPRESSION COMPARISON BODY -->
                                 <StackPanel Visibility="{Binding IsComparison, Converter={StaticResource BoolToVisConverter}}">
-                                    <ContentPresenter Content="{Binding ComparisonModel.LeftSide}"/>
-                                    <ComboBox Style="{StaticResource NodeComboBox}" MinWidth="136" HorizontalAlignment="Left" Margin="0,4"
-                                              local:ConditionNodeInlineEditing.IsEditor="True"
-                                              ItemsSource="{Binding Source={StaticResource ComparisonOperatorListConverter}, Converter={StaticResource ComparisonOperatorListConverter}}"
-                                              SelectedItem="{Binding ComparisonModel.Operator, Mode=TwoWay}">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding Converter={StaticResource ComparisonOperatorLabelConverter}}"
-                                                           FontSize="12"/>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                    <ContentPresenter Content="{Binding ComparisonModel.RightSide}"/>
+                                    <!-- Left Side -->
+                                    <Border Background="#1D202A" BorderBrush="#313646" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="LEFT" FontSize="9.5" FontWeight="Bold"
+                                                           Foreground="#8A94AA" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <ComboBox Grid.Column="1" Style="{StaticResource NodeComboBox}" MinWidth="74" MinHeight="22" Padding="5,1" FontSize="11"
+                                                          Tag="Left"
+                                                          local:ConditionNodeInlineEditing.IsEditor="True"
+                                                          ItemsSource="{Binding Source={StaticResource ExpressionKindListConverter}, Converter={StaticResource ExpressionKindListConverter}}"
+                                                          SelectedItem="{Binding ComparisonModel.LeftKind, Mode=OneWay}"
+                                                          SelectionChanged="ComparisonSideKind_SelectionChanged">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Converter={StaticResource ExpressionKindLabelConverter}}" FontSize="11"/>
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <Button Grid.Column="3"
+                                                        Style="{StaticResource NodeSmallActionButton}"
+                                                        Tag="Left"
+                                                        Margin="6,0,0,0"
+                                                        local:ConditionNodeInlineEditing.IsEditor="True"
+                                                        Content="+ Add ▾"
+                                                        ToolTip="Add another element to combine on the left side"
+                                                        Visibility="{Binding ComparisonModel.IsLeftArithmetic, Converter={StaticResource InverseBoolToVisConverter}}"
+                                                        Click="AddComparisonSideElementMenu_Click"/>
+                                                <Button Grid.Column="4"
+                                                        Style="{StaticResource NodeDeleteIconButton}"
+                                                        Tag="Left"
+                                                        Margin="3,0,0,0"
+                                                        local:ConditionNodeInlineEditing.IsEditor="True"
+                                                        ToolTip="Remove / reset left expression"
+                                                        Visibility="{Binding ComparisonModel.CanResetLeft, Converter={StaticResource BoolToVisConverter}}"
+                                                        Click="ResetComparisonSide_Click"/>
+                                            </Grid>
+                                            <ContentPresenter Content="{Binding ComparisonModel.LeftSide}"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Comparison Operator + Swap -->
+                                    <Grid Margin="0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Grid.Column="0" Style="{StaticResource NodeComboBox}" MinWidth="136" HorizontalAlignment="Left"
+                                                  local:ConditionNodeInlineEditing.IsEditor="True"
+                                                  ItemsSource="{Binding Source={StaticResource ComparisonOperatorListConverter}, Converter={StaticResource ComparisonOperatorListConverter}}"
+                                                  SelectedItem="{Binding ComparisonModel.Operator, Mode=TwoWay}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource ComparisonOperatorLabelConverter}}"
+                                                               FontSize="12"/>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <Button Grid.Column="2"
+                                                Style="{StaticResource NodeSmallActionButton}"
+                                                local:ConditionNodeInlineEditing.IsEditor="True"
+                                                Content="⇅ Swap"
+                                                ToolTip="Swap left and right expressions"
+                                                Click="SwapComparisonSides_Click"/>
+                                    </Grid>
+
+                                    <!-- Right Side -->
+                                    <Border Background="#1D202A" BorderBrush="#313646" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="RIGHT" FontSize="9.5" FontWeight="Bold"
+                                                           Foreground="#8A94AA" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <ComboBox Grid.Column="1" Style="{StaticResource NodeComboBox}" MinWidth="74" MinHeight="22" Padding="5,1" FontSize="11"
+                                                          Tag="Right"
+                                                          local:ConditionNodeInlineEditing.IsEditor="True"
+                                                          ItemsSource="{Binding Source={StaticResource ExpressionKindListConverter}, Converter={StaticResource ExpressionKindListConverter}}"
+                                                          SelectedItem="{Binding ComparisonModel.RightKind, Mode=OneWay}"
+                                                          SelectionChanged="ComparisonSideKind_SelectionChanged">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Converter={StaticResource ExpressionKindLabelConverter}}" FontSize="11"/>
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <Button Grid.Column="3"
+                                                        Style="{StaticResource NodeSmallActionButton}"
+                                                        Tag="Right"
+                                                        Margin="6,0,0,0"
+                                                        local:ConditionNodeInlineEditing.IsEditor="True"
+                                                        Content="+ Add ▾"
+                                                        ToolTip="Add another element to combine on the right side"
+                                                        Visibility="{Binding ComparisonModel.IsRightArithmetic, Converter={StaticResource InverseBoolToVisConverter}}"
+                                                        Click="AddComparisonSideElementMenu_Click"/>
+                                                <Button Grid.Column="4"
+                                                        Style="{StaticResource NodeDeleteIconButton}"
+                                                        Tag="Right"
+                                                        Margin="3,0,0,0"
+                                                        local:ConditionNodeInlineEditing.IsEditor="True"
+                                                        ToolTip="Remove / reset right expression"
+                                                        Visibility="{Binding ComparisonModel.CanResetRight, Converter={StaticResource BoolToVisConverter}}"
+                                                        Click="ResetComparisonSide_Click"/>
+                                            </Grid>
+                                            <ContentPresenter Content="{Binding ComparisonModel.RightSide}"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
 
                                 <!-- 3) FUNCTION CALL BODY -->

@@ -9,10 +9,13 @@ using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
 
 namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 {
@@ -642,6 +645,363 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         {
             return model == null ? null : Nodes.FirstOrDefault(n => ReferenceEquals(n.Model, model));
         }
+
+        /// <summary>
+        /// Saves or clears a user-defined semantic label for a Bool, Int, or Float plot element in <see cref="PlotDatabases"/>
+        /// and refreshes all matching plot nodes without marking the conditional bytecode modified.
+        /// </summary>
+        public void SetPlotSemanticLabel(IPlotElementReference plotElement, string newLabel, string appDataFolder = null)
+        {
+            if (plotElement == null)
+            {
+                return;
+            }
+
+            SetPlotSemanticLabel(plotElement.PlotType, plotElement.PlotIndex, newLabel, plotElement.Game, appDataFolder);
+        }
+
+        /// <summary>
+        /// Saves or clears a user-defined semantic label for a Bool, Int, or Float plot element in <see cref="PlotDatabases"/>
+        /// and refreshes all matching plot nodes without marking the conditional bytecode modified.
+        /// </summary>
+        public void SetPlotSemanticLabel(PlotVarType plotType, int plotIndex, string newLabel, MEGame? game = null, string appDataFolder = null)
+        {
+            MEGame targetGame = game ?? Game;
+            if (!targetGame.IsGame1() && !targetGame.IsGame2() && !targetGame.IsGame3())
+            {
+                return;
+            }
+
+            PlotElementType elementType = PlotElementLabelHelper.ToPlotElementType(plotType);
+            string folder = appDataFolder ?? AppDirectories.AppDataFolder;
+            PlotDatabases.SetUserPlotLabel(plotIndex, elementType, targetGame, newLabel, folder);
+            RefreshPlotLabels(targetGame, elementType, plotIndex);
+        }
+
+        /// <summary>
+        /// Refreshes displayed plot labels for all nodes in this canvas and underlying <see cref="GraphRoot"/>
+        /// matching the given game, plot element type, and plot ID.
+        /// </summary>
+        public void RefreshPlotLabels(MEGame changedGame, PlotElementType elementType, int plotId)
+        {
+            if (!PlotElementLabelHelper.MatchesGame(Game, changedGame))
+            {
+                return;
+            }
+
+            bool prevSuppress = _suppressPropertySync;
+            _suppressPropertySync = true;
+            try
+            {
+                foreach (ConditionVisualNode node in Nodes)
+                {
+                    if (node.Model != null)
+                    {
+                        ConditionGraphRootViewModel.RefreshNodePlotLabels(node.Model, elementType, plotId);
+                    }
+                }
+
+                GraphRoot?.RefreshPlotLabels(changedGame, elementType, plotId);
+            }
+            finally
+            {
+                _suppressPropertySync = prevSuppress;
+            }
+        }
+
+        #region Expression Compare Editing
+
+        public void SetComparisonSideKind(ConditionComparisonViewModel cmp, bool isRightSide, ExpressionKind newKind)
+        {
+            if (cmp == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel current = isRightSide ? cmp.RightSide : cmp.LeftSide;
+            if (current?.Kind == newKind)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel replacement = CreateExpressionForKind(newKind, current);
+            string sideName = isRightSide ? "right" : "left";
+            RunAtomicEdit($"Change {sideName} expression to {FormatExpressionKind(newKind)}", () =>
+            {
+                if (isRightSide)
+                {
+                    cmp.RightSide = replacement;
+                }
+                else
+                {
+                    cmp.LeftSide = replacement;
+                }
+                SubscribeExpression(replacement);
+            });
+        }
+
+        public void AddElementToComparisonSide(ConditionComparisonViewModel cmp, bool isRightSide, ExpressionKind elementKind)
+        {
+            if (cmp == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel current = isRightSide ? cmp.RightSide : cmp.LeftSide;
+            ExpressionNodeViewModel newElement = CreateDefaultExpression(elementKind);
+            string sideName = isRightSide ? "right" : "left";
+            RunAtomicEdit($"Add {FormatExpressionKind(elementKind)} to {sideName} expression", () =>
+            {
+                if (current is ArithmeticExpressionViewModel arith)
+                {
+                    arith.Operands.Add(newElement);
+                    SubscribeExpression(newElement);
+                }
+                else
+                {
+                    ExpressionNodeViewModel first = current ?? CreateDefaultExpression(ExpressionKind.Plot);
+                    var wrapped = ArithmeticExpressionViewModel.Create(ArithmeticOperator.Add, [first, newElement]);
+                    if (isRightSide)
+                    {
+                        cmp.RightSide = wrapped;
+                    }
+                    else
+                    {
+                        cmp.LeftSide = wrapped;
+                    }
+                    SubscribeExpression(wrapped);
+                }
+            });
+        }
+
+        public void ResetComparisonSide(ConditionComparisonViewModel cmp, bool isRightSide)
+        {
+            if (cmp == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel current = isRightSide ? cmp.RightSide : cmp.LeftSide;
+            if (current == null)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel replacement;
+            string description;
+            string sideName = isRightSide ? "right" : "left";
+            if (current is ArithmeticExpressionViewModel arith && arith.Operands.Count > 0)
+            {
+                replacement = arith.Operands[0];
+                description = $"Collapse {sideName} math expression";
+            }
+            else if (current is not LiteralExpressionViewModel)
+            {
+                replacement = CreateDefaultExpression(ExpressionKind.Literal);
+                description = $"Clear {sideName} expression to literal";
+            }
+            else
+            {
+                return;
+            }
+
+            RunAtomicEdit(description, () =>
+            {
+                if (isRightSide)
+                {
+                    cmp.RightSide = replacement;
+                }
+                else
+                {
+                    cmp.LeftSide = replacement;
+                }
+                SubscribeExpression(replacement);
+            });
+        }
+
+        public void SwapComparisonSides(ConditionComparisonViewModel cmp)
+        {
+            if (cmp == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            RunAtomicEdit("Swap comparison sides", () =>
+            {
+                (cmp.LeftSide, cmp.RightSide) = (cmp.RightSide, cmp.LeftSide);
+            });
+        }
+
+        public void AddArithmeticOperand(ArithmeticExpressionViewModel arith, ExpressionKind elementKind)
+        {
+            if (arith == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel newElement = CreateDefaultExpression(elementKind);
+            RunAtomicEdit($"Add {FormatExpressionKind(elementKind)} operand", () =>
+            {
+                arith.Operands.Add(newElement);
+                SubscribeExpression(newElement);
+            });
+        }
+
+        public void SetArithmeticOperandKind(ArithmeticExpressionViewModel arith, ExpressionNodeViewModel operand, ExpressionKind newKind)
+        {
+            if (arith == null || operand == null || !IsFullyParsed || operand.Kind == newKind)
+            {
+                return;
+            }
+
+            int idx = arith.Operands.IndexOf(operand);
+            if (idx < 0)
+            {
+                return;
+            }
+
+            ExpressionNodeViewModel replacement = CreateExpressionForKind(newKind, operand);
+            RunAtomicEdit($"Change operand to {FormatExpressionKind(newKind)}", () =>
+            {
+                arith.Operands[idx] = replacement;
+                SubscribeExpression(replacement);
+            });
+        }
+
+        public void RemoveArithmeticOperand(ConditionComparisonViewModel cmp, ArithmeticExpressionViewModel arith, ExpressionNodeViewModel operand)
+        {
+            if (cmp == null || arith == null || operand == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            int idx = arith.Operands.IndexOf(operand);
+            if (idx < 0)
+            {
+                return;
+            }
+
+            RunAtomicEdit("Remove expression element", () =>
+            {
+                if (arith.Operands.Count > 2)
+                {
+                    arith.Operands.RemoveAt(idx);
+                }
+                else if (arith.Operands.Count == 2)
+                {
+                    ExpressionNodeViewModel remaining = arith.Operands[idx == 0 ? 1 : 0];
+                    if (TryReplaceExpression(cmp, arith, remaining))
+                    {
+                        SubscribeExpression(remaining);
+                    }
+                    else
+                    {
+                        arith.Operands.RemoveAt(idx);
+                    }
+                }
+                else
+                {
+                    ExpressionNodeViewModel fallback = CreateDefaultExpression(ExpressionKind.Literal);
+                    if (TryReplaceExpression(cmp, arith, fallback))
+                    {
+                        SubscribeExpression(fallback);
+                    }
+                }
+            });
+        }
+
+        private ExpressionNodeViewModel CreateExpressionForKind(ExpressionKind kind, ExpressionNodeViewModel existing)
+        {
+            return kind switch
+            {
+                ExpressionKind.Plot => existing is ArithmeticExpressionViewModel a && a.Operands.OfType<PlotRefExpressionViewModel>().FirstOrDefault() is { } existingPlot
+                    ? CloneExpression(existingPlot)
+                    : CreateDefaultExpression(ExpressionKind.Plot),
+                ExpressionKind.Literal => existing is ArithmeticExpressionViewModel a && a.Operands.OfType<LiteralExpressionViewModel>().FirstOrDefault() is { } existingLit
+                    ? CloneExpression(existingLit)
+                    : CreateDefaultExpression(ExpressionKind.Literal),
+                ExpressionKind.Function => existing is ArithmeticExpressionViewModel a && a.Operands.OfType<FunctionExpressionViewModel>().FirstOrDefault() is { } existingFn
+                    ? CloneExpression(existingFn)
+                    : CreateDefaultExpression(ExpressionKind.Function),
+                ExpressionKind.Arithmetic => existing is not null and not ArithmeticExpressionViewModel
+                    ? ArithmeticExpressionViewModel.Create(ArithmeticOperator.Add, [existing, CreateDefaultExpression(ExpressionKind.Plot)])
+                    : CreateDefaultExpression(ExpressionKind.Arithmetic),
+                _ => CreateDefaultExpression(ExpressionKind.Literal)
+            };
+        }
+
+        private ExpressionNodeViewModel CreateDefaultExpression(ExpressionKind kind)
+        {
+            bool isUs = SyntaxMode == ConditionalSyntaxMode.UnrealScript;
+            return kind switch
+            {
+                ExpressionKind.Plot => PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode),
+                ExpressionKind.Literal => LiteralExpressionViewModel.Create(isUs ? "0" : "i0"),
+                ExpressionKind.Function => isUs
+                    ? FunctionExpressionViewModel.Create("GetLocalIntegerVariable", 0, "", SyntaxMode)
+                    : FunctionExpressionViewModel.Create("", 0, null, SyntaxMode),
+                ExpressionKind.Arithmetic => ArithmeticExpressionViewModel.Create(
+                    ArithmeticOperator.Add,
+                    [
+                        PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode),
+                        LiteralExpressionViewModel.Create(isUs ? "0" : "i0")
+                    ]),
+                _ => LiteralExpressionViewModel.Create(isUs ? "0" : "i0")
+            };
+        }
+
+        private static bool TryReplaceExpression(ConditionComparisonViewModel cmp, ExpressionNodeViewModel target, ExpressionNodeViewModel replacement)
+        {
+            if (ReferenceEquals(cmp.LeftSide, target))
+            {
+                cmp.LeftSide = replacement;
+                return true;
+            }
+
+            if (ReferenceEquals(cmp.RightSide, target))
+            {
+                cmp.RightSide = replacement;
+                return true;
+            }
+
+            return TryReplaceInSubExpression(cmp.LeftSide, target, replacement)
+                || TryReplaceInSubExpression(cmp.RightSide, target, replacement);
+        }
+
+        private static bool TryReplaceInSubExpression(ExpressionNodeViewModel container, ExpressionNodeViewModel target, ExpressionNodeViewModel replacement)
+        {
+            if (container is not ArithmeticExpressionViewModel arith)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < arith.Operands.Count; i++)
+            {
+                if (ReferenceEquals(arith.Operands[i], target))
+                {
+                    arith.Operands[i] = replacement;
+                    return true;
+                }
+
+                if (TryReplaceInSubExpression(arith.Operands[i], target, replacement))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string FormatExpressionKind(ExpressionKind kind) => kind switch
+        {
+            ExpressionKind.Plot => "Plot",
+            ExpressionKind.Literal => "Literal",
+            ExpressionKind.Function => "Function",
+            ExpressionKind.Arithmetic => "Math",
+            _ => kind.ToString()
+        };
+
+        #endregion
 
         #region Project AST -> Kismet Flow Graph
 
@@ -2433,6 +2793,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
         private void OnModelCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
+            if (e.NewItems != null)
+            {
+                foreach (object item in e.NewItems)
+                {
+                    if (item is ExpressionNodeViewModel newExpr)
+                    {
+                        SubscribeExpression(newExpr);
+                    }
+                }
+            }
+
             if (_suppressPropertySync)
             {
                 return;
@@ -2968,7 +3339,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 ConditionNodeKind.Expression => ConditionComparisonViewModel.Create(
                     PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode),
                     ComparisonOperator.Equal,
-                    LiteralExpressionViewModel.Create(isUs ? "0" : "i0"),
+                    PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode),
                     null,
                     SyntaxMode),
                 ConditionNodeKind.Function => isUs
@@ -3481,9 +3852,33 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 nameof(ConditionLeafViewModel.IsBoolType) when sender is ConditionLeafViewModel => true,
                 nameof(ConditionLeafViewModel.IsNumericType) when sender is ConditionLeafViewModel => true,
                 nameof(ConditionLeafViewModel.PlotPath) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.UserPlotLabel) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.FallbackPlotPath) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.HasUserPlotLabel) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.DisplayTitle) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.DisplaySubtitle) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.PlotLabelToolTip) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.IsEditingSemanticLabel) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.SemanticLabelDraft) when sender is ConditionLeafViewModel => true,
                 nameof(PlotRefExpressionViewModel.PlotPath) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.UserPlotLabel) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.FallbackPlotPath) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.HasUserPlotLabel) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.DisplayTitle) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.DisplaySubtitle) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.PlotLabelToolTip) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.IsEditingSemanticLabel) when sender is PlotRefExpressionViewModel => true,
+                nameof(PlotRefExpressionViewModel.SemanticLabelDraft) when sender is PlotRefExpressionViewModel => true,
                 nameof(ConditionFunctionViewModel.HasTag) when sender is ConditionFunctionViewModel => true,
+                nameof(ConditionFunctionViewModel.ShowTag) when sender is ConditionFunctionViewModel => true,
                 nameof(FunctionExpressionViewModel.HasTag) when sender is FunctionExpressionViewModel => true,
+                nameof(FunctionExpressionViewModel.ShowTag) when sender is FunctionExpressionViewModel => true,
+                nameof(ConditionComparisonViewModel.LeftKind) when sender is ConditionComparisonViewModel => true,
+                nameof(ConditionComparisonViewModel.RightKind) when sender is ConditionComparisonViewModel => true,
+                nameof(ConditionComparisonViewModel.IsLeftArithmetic) when sender is ConditionComparisonViewModel => true,
+                nameof(ConditionComparisonViewModel.IsRightArithmetic) when sender is ConditionComparisonViewModel => true,
+                nameof(ConditionComparisonViewModel.CanResetLeft) when sender is ConditionComparisonViewModel => true,
+                nameof(ConditionComparisonViewModel.CanResetRight) when sender is ConditionComparisonViewModel => true,
                 _ => false
             };
         }
@@ -3617,6 +4012,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private static string FormatLeafLabel(ConditionLeafViewModel leaf)
         {
             string baseRef = $"{leaf.PlotType}[{leaf.PlotIndex}]";
+            if (leaf.HasUserPlotLabel)
+            {
+                return $"{Truncate(leaf.UserPlotLabel, 26)} ({baseRef})";
+            }
+
             if (string.IsNullOrWhiteSpace(leaf.PlotPath))
             {
                 return baseRef;

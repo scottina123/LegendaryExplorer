@@ -70,6 +70,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
+    /// Identifies the concrete expression element kind on either side of a comparison or inside arithmetic.
+    /// </summary>
+    public enum ExpressionKind
+    {
+        Plot,
+        Literal,
+        Function,
+        Arithmetic
+    }
+
+    /// <summary>
     /// Base class for items in the condition graph tree.
     /// </summary>
     public abstract class ConditionNodeViewModel : NotifyPropertyChangedBase
@@ -95,9 +106,133 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
+    /// Common interface for conditional AST/node elements that reference a Bool, Int, or Float plot variable.
+    /// </summary>
+    public interface IPlotElementReference
+    {
+        PlotVarType PlotType { get; }
+        int PlotIndex { get; }
+        MEGame Game { get; }
+        string PlotPath { get; }
+        string UserPlotLabel { get; }
+        string FallbackPlotPath { get; }
+        bool HasUserPlotLabel { get; }
+        string DisplayTitle { get; }
+        string DisplaySubtitle { get; }
+        string PlotLabelToolTip { get; }
+        bool IsEditingSemanticLabel { get; set; }
+        string SemanticLabelDraft { get; set; }
+        void RefreshPlotPath();
+    }
+
+    internal static class PlotElementLabelHelper
+    {
+        public static PlotElementType ToPlotElementType(PlotVarType plotType) => plotType switch
+        {
+            PlotVarType.Int => PlotElementType.Integer,
+            PlotVarType.Float => PlotElementType.Float,
+            _ => PlotElementType.State
+        };
+
+        public static bool MatchesPlotElementType(PlotVarType plotType, PlotElementType elementType) => plotType switch
+        {
+            PlotVarType.Bool => elementType is PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState,
+            PlotVarType.Int => elementType == PlotElementType.Integer,
+            PlotVarType.Float => elementType == PlotElementType.Float,
+            _ => false
+        };
+
+        public static bool MatchesGame(MEGame a, MEGame b)
+        {
+            if (a == b) return true;
+            if (a.IsGame1() && b.IsGame1()) return true;
+            if (a.IsGame2() && b.IsGame2()) return true;
+            if (a.IsGame3() && b.IsGame3()) return true;
+            return false;
+        }
+
+        public static (string PlotPath, string UserLabel, string FallbackPath) Resolve(PlotVarType plotType, int plotIndex, MEGame game)
+        {
+            if (!game.IsGame1() && !game.IsGame2() && !game.IsGame3())
+            {
+                return (null, null, null);
+            }
+
+            PlotElementType elementType = ToPlotElementType(plotType);
+            PlotDatabases.TryGetUserPlotLabel(plotIndex, elementType, game, out string rawUserLabel);
+            string userLabel = string.IsNullOrWhiteSpace(rawUserLabel) ? null : rawUserLabel.Trim();
+            string fallbackPath = plotType switch
+            {
+                PlotVarType.Bool => PlotDatabases.FindPlotBoolByID(plotIndex, game)?.Path,
+                PlotVarType.Int => PlotDatabases.FindPlotIntByID(plotIndex, game)?.Path,
+                PlotVarType.Float => PlotDatabases.FindPlotFloatByID(plotIndex, game)?.Path,
+                _ => null
+            };
+            string plotPath = userLabel ?? fallbackPath;
+            return (plotPath, userLabel, fallbackPath);
+        }
+
+        public static string FormatDisplayTitle(string userLabel, string fallbackPath)
+        {
+            if (!string.IsNullOrWhiteSpace(userLabel))
+            {
+                return userLabel.Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(fallbackPath))
+            {
+                return "Unknown plot variable";
+            }
+
+            string trimmed = fallbackPath.Trim();
+            int lastDot = trimmed.LastIndexOf('.');
+            return lastDot >= 0 && lastDot < trimmed.Length - 1
+                ? trimmed[(lastDot + 1)..]
+                : trimmed;
+        }
+
+        public static string FormatDisplaySubtitle(string userLabel, string fallbackPath)
+        {
+            if (!string.IsNullOrWhiteSpace(userLabel))
+            {
+                if (!string.IsNullOrWhiteSpace(fallbackPath) &&
+                    !string.Equals(userLabel.Trim(), fallbackPath.Trim(), StringComparison.Ordinal))
+                {
+                    return fallbackPath.Trim();
+                }
+
+                return string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(fallbackPath))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = fallbackPath.Trim();
+            int lastDot = trimmed.LastIndexOf('.');
+            return lastDot > 0 ? trimmed[..lastDot] : string.Empty;
+        }
+
+        public static string FormatToolTip(string userLabel, string fallbackPath)
+        {
+            if (!string.IsNullOrWhiteSpace(userLabel))
+            {
+                return !string.IsNullOrWhiteSpace(fallbackPath)
+                    ? $"Semantic label: {userLabel}\nBioWare / Plot DB: {fallbackPath}\nDouble-click to edit semantic label"
+                    : $"Semantic label: {userLabel}\nDouble-click to edit semantic label";
+            }
+
+            return !string.IsNullOrWhiteSpace(fallbackPath)
+                ? $"{fallbackPath}\nDouble-click to set a semantic label"
+                : "Unknown plot variable — double-click to set a semantic label";
+        }
+    }
+
+    /// <summary>
     /// ViewModel for a single leaf condition (e.g. plot.bools[123], plot.ints[456] == i5).
     /// </summary>
-    public class ConditionLeafViewModel : ConditionNodeViewModel
+    public class ConditionLeafViewModel : ConditionNodeViewModel, IPlotElementReference
     {
         private PlotVarType _plotType;
         public PlotVarType PlotType
@@ -107,6 +242,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             {
                 if (SetProperty(ref _plotType, value))
                 {
+                    IsEditingSemanticLabel = false;
                     OnPropertyChanged(nameof(IsBoolType));
                     OnPropertyChanged(nameof(IsNumericType));
                     UpdatePlotPath();
@@ -132,6 +268,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             {
                 if (SetProperty(ref _plotIndex, value))
                 {
+                    IsEditingSemanticLabel = false;
                     UpdatePlotPath();
                 }
             }
@@ -142,6 +279,48 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         {
             get => _plotPath;
             set => SetProperty(ref _plotPath, value);
+        }
+
+        private string _userPlotLabel;
+        public string UserPlotLabel
+        {
+            get => _userPlotLabel;
+            private set
+            {
+                if (SetProperty(ref _userPlotLabel, value))
+                {
+                    OnPropertyChanged(nameof(HasUserPlotLabel));
+                }
+            }
+        }
+
+        private string _fallbackPlotPath;
+        public string FallbackPlotPath
+        {
+            get => _fallbackPlotPath;
+            private set => SetProperty(ref _fallbackPlotPath, value);
+        }
+
+        public bool HasUserPlotLabel => !string.IsNullOrWhiteSpace(UserPlotLabel);
+
+        public string DisplayTitle => PlotElementLabelHelper.FormatDisplayTitle(UserPlotLabel, FallbackPlotPath);
+
+        public string DisplaySubtitle => PlotElementLabelHelper.FormatDisplaySubtitle(UserPlotLabel, FallbackPlotPath);
+
+        public string PlotLabelToolTip => PlotElementLabelHelper.FormatToolTip(UserPlotLabel, FallbackPlotPath);
+
+        private bool _isEditingSemanticLabel;
+        public bool IsEditingSemanticLabel
+        {
+            get => _isEditingSemanticLabel;
+            set => SetProperty(ref _isEditingSemanticLabel, value);
+        }
+
+        private string _semanticLabelDraft;
+        public string SemanticLabelDraft
+        {
+            get => _semanticLabelDraft;
+            set => SetProperty(ref _semanticLabelDraft, value);
         }
 
         private ComparisonOperator _operator = ComparisonOperator.Equal;
@@ -223,15 +402,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             Parent?.Children.Remove(this);
         }
 
+        public void RefreshPlotPath() => UpdatePlotPath();
+
         private void UpdatePlotPath()
         {
-            PlotPath = PlotType switch
-            {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, _game),
-                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, _game),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, _game),
-                _ => null
-            };
+            (string plotPath, string userLabel, string fallbackPath) = PlotElementLabelHelper.Resolve(_plotType, _plotIndex, _game);
+            UserPlotLabel = userLabel;
+            FallbackPlotPath = fallbackPath;
+            PlotPath = plotPath;
+            OnPropertyChanged(nameof(DisplayTitle));
+            OnPropertyChanged(nameof(DisplaySubtitle));
+            OnPropertyChanged(nameof(PlotLabelToolTip));
         }
 
         public override string Serialize()
@@ -380,14 +561,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     /// </summary>
     public abstract class ExpressionNodeViewModel : NotifyPropertyChangedBase
     {
+        public abstract ExpressionKind Kind { get; }
         public abstract string Serialize();
     }
 
     /// <summary>
     /// A plot variable reference expression: plot.bools[x], plot.ints[x], plot.floats[x].
     /// </summary>
-    public class PlotRefExpressionViewModel : ExpressionNodeViewModel
+    public class PlotRefExpressionViewModel : ExpressionNodeViewModel, IPlotElementReference
     {
+        public override ExpressionKind Kind => ExpressionKind.Plot;
+
         private PlotVarType _plotType;
         public PlotVarType PlotType
         {
@@ -396,6 +580,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             {
                 if (SetProperty(ref _plotType, value))
                 {
+                    IsEditingSemanticLabel = false;
                     UpdatePlotPath();
                 }
             }
@@ -409,6 +594,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             {
                 if (SetProperty(ref _plotIndex, value))
                 {
+                    IsEditingSemanticLabel = false;
                     UpdatePlotPath();
                 }
             }
@@ -419,6 +605,48 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         {
             get => _plotPath;
             set => SetProperty(ref _plotPath, value);
+        }
+
+        private string _userPlotLabel;
+        public string UserPlotLabel
+        {
+            get => _userPlotLabel;
+            private set
+            {
+                if (SetProperty(ref _userPlotLabel, value))
+                {
+                    OnPropertyChanged(nameof(HasUserPlotLabel));
+                }
+            }
+        }
+
+        private string _fallbackPlotPath;
+        public string FallbackPlotPath
+        {
+            get => _fallbackPlotPath;
+            private set => SetProperty(ref _fallbackPlotPath, value);
+        }
+
+        public bool HasUserPlotLabel => !string.IsNullOrWhiteSpace(UserPlotLabel);
+
+        public string DisplayTitle => PlotElementLabelHelper.FormatDisplayTitle(UserPlotLabel, FallbackPlotPath);
+
+        public string DisplaySubtitle => PlotElementLabelHelper.FormatDisplaySubtitle(UserPlotLabel, FallbackPlotPath);
+
+        public string PlotLabelToolTip => PlotElementLabelHelper.FormatToolTip(UserPlotLabel, FallbackPlotPath);
+
+        private bool _isEditingSemanticLabel;
+        public bool IsEditingSemanticLabel
+        {
+            get => _isEditingSemanticLabel;
+            set => SetProperty(ref _isEditingSemanticLabel, value);
+        }
+
+        private string _semanticLabelDraft;
+        public string SemanticLabelDraft
+        {
+            get => _semanticLabelDraft;
+            set => SetProperty(ref _semanticLabelDraft, value);
         }
 
         private MEGame _game = MEGame.LE3;
@@ -453,15 +681,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             return vm;
         }
 
+        public void RefreshPlotPath() => UpdatePlotPath();
+
         private void UpdatePlotPath()
         {
-            PlotPath = PlotType switch
-            {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, _game),
-                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, _game),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, _game),
-                _ => null
-            };
+            (string plotPath, string userLabel, string fallbackPath) = PlotElementLabelHelper.Resolve(_plotType, _plotIndex, _game);
+            UserPlotLabel = userLabel;
+            FallbackPlotPath = fallbackPath;
+            PlotPath = plotPath;
+            OnPropertyChanged(nameof(DisplayTitle));
+            OnPropertyChanged(nameof(DisplaySubtitle));
+            OnPropertyChanged(nameof(PlotLabelToolTip));
         }
 
         public override string Serialize()
@@ -492,6 +722,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     /// </summary>
     public class LiteralExpressionViewModel : ExpressionNodeViewModel
     {
+        public override ExpressionKind Kind => ExpressionKind.Literal;
+
         private string _value;
         public string Value
         {
@@ -512,6 +744,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     /// </summary>
     public class FunctionExpressionViewModel : ExpressionNodeViewModel
     {
+        public override ExpressionKind Kind => ExpressionKind.Function;
+
         private string _functionName = "";
         public string FunctionName
         {
@@ -587,6 +821,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     /// </summary>
     public class ArithmeticExpressionViewModel : ExpressionNodeViewModel
     {
+        public override ExpressionKind Kind => ExpressionKind.Arithmetic;
+
         private ArithmeticOperator _operator;
         public ArithmeticOperator Operator
         {
@@ -634,8 +870,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         public ExpressionNodeViewModel LeftSide
         {
             get => _leftSide;
-            set => SetProperty(ref _leftSide, value);
+            set
+            {
+                if (SetProperty(ref _leftSide, value))
+                {
+                    OnPropertyChanged(nameof(LeftKind));
+                    OnPropertyChanged(nameof(IsLeftArithmetic));
+                    OnPropertyChanged(nameof(CanResetLeft));
+                }
+            }
         }
+
+        public ExpressionKind LeftKind => LeftSide?.Kind ?? ExpressionKind.Literal;
+        public bool IsLeftArithmetic => LeftSide is ArithmeticExpressionViewModel;
+        public bool CanResetLeft => LeftSide is not LiteralExpressionViewModel;
 
         private ComparisonOperator _operator;
         public ComparisonOperator Operator
@@ -648,8 +896,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         public ExpressionNodeViewModel RightSide
         {
             get => _rightSide;
-            set => SetProperty(ref _rightSide, value);
+            set
+            {
+                if (SetProperty(ref _rightSide, value))
+                {
+                    OnPropertyChanged(nameof(RightKind));
+                    OnPropertyChanged(nameof(IsRightArithmetic));
+                    OnPropertyChanged(nameof(CanResetRight));
+                }
+            }
         }
+
+        public ExpressionKind RightKind => RightSide?.Kind ?? ExpressionKind.Literal;
+        public bool IsRightArithmetic => RightSide is ArithmeticExpressionViewModel;
+        public bool CanResetRight => RightSide is not LiteralExpressionViewModel;
 
         private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
         public ConditionalSyntaxMode SyntaxMode
@@ -1076,6 +1336,61 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         public string GetStateSignature()
         {
             return RootGroup?.GetStateSignature() ?? string.Empty;
+        }
+
+        /// <summary>
+        /// Refreshes displayed plot paths and semantic labels for matching plot elements in this graph.
+        /// </summary>
+        public void RefreshPlotLabels(MEGame changedGame, PlotElementType elementType, int plotId)
+        {
+            if (RootGroup == null || !PlotElementLabelHelper.MatchesGame(Game, changedGame))
+            {
+                return;
+            }
+
+            RefreshNodePlotLabels(RootGroup, elementType, plotId);
+        }
+
+        internal static void RefreshNodePlotLabels(ConditionNodeViewModel node, PlotElementType elementType, int plotId)
+        {
+            switch (node)
+            {
+                case ConditionGroupViewModel group:
+                    foreach (ConditionNodeViewModel child in group.Children)
+                    {
+                        RefreshNodePlotLabels(child, elementType, plotId);
+                    }
+                    break;
+                case ConditionLeafViewModel leaf:
+                    if (leaf.PlotIndex == plotId && PlotElementLabelHelper.MatchesPlotElementType(leaf.PlotType, elementType))
+                    {
+                        leaf.RefreshPlotPath();
+                    }
+                    break;
+                case ConditionComparisonViewModel cmp:
+                    RefreshExpressionPlotLabels(cmp.LeftSide, elementType, plotId);
+                    RefreshExpressionPlotLabels(cmp.RightSide, elementType, plotId);
+                    break;
+            }
+        }
+
+        internal static void RefreshExpressionPlotLabels(ExpressionNodeViewModel expr, PlotElementType elementType, int plotId)
+        {
+            switch (expr)
+            {
+                case PlotRefExpressionViewModel plotRef:
+                    if (plotRef.PlotIndex == plotId && PlotElementLabelHelper.MatchesPlotElementType(plotRef.PlotType, elementType))
+                    {
+                        plotRef.RefreshPlotPath();
+                    }
+                    break;
+                case ArithmeticExpressionViewModel arith:
+                    foreach (ExpressionNodeViewModel operand in arith.Operands)
+                    {
+                        RefreshExpressionPlotLabels(operand, elementType, plotId);
+                    }
+                    break;
+            }
         }
 
         public bool TryValidate(out string message)

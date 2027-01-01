@@ -33,6 +33,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private readonly Paragraph _expressionParagraph;
 
         private ConditionNodeGraphViewModel _currentViewModel;
+        private IPlotElementReference _editingPlotLabel;
         private ConditionVisualNode _contextMenuTargetNode;
         private ConditionConnection _contextMenuTargetConnection;
         private Point? _leftClickEmptyCanvasStart;
@@ -117,6 +118,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
         private void ConditionNodeView_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
             if (_currentViewModel != null)
             {
                 _currentViewModel.GraphModified -= ViewModel_GraphModified;
@@ -540,6 +546,21 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private void NodeCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _leftClickEmptyCanvasStart = null;
+            if (_editingPlotLabel != null && e.OriginalSource is DependencyObject clickSource)
+            {
+                TextBox activeEditor = FindAncestor<TextBox>(clickSource);
+                Button activeAction = FindAncestor<Button>(clickSource);
+                bool clickedInsideSemanticEditor =
+                    (activeEditor != null && Equals(activeEditor.Tag, "SemanticLabelEditor")) ||
+                    (activeAction != null && Equals(activeAction.Tag, "SemanticLabelEditorAction"));
+
+                if (!clickedInsideSemanticEditor)
+                {
+                    CommitEditPlotLabel(_editingPlotLabel);
+                    Keyboard.ClearFocus();
+                }
+            }
+
             if (Keyboard.Modifiers != ModifierKeys.None)
             {
                 return;
@@ -721,6 +742,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             if (sender is ItemContainer { DataContext: ConditionVisualNode visual })
             {
                 visual.MeasuredSize = e.NewSize;
+                _currentViewModel?.UpdateGroupFrameBounds();
             }
         }
 
@@ -851,6 +873,469 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 _currentViewModel.AutoLayout(recordHistory: true);
                 Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
                 e.Handled = true;
+            }
+        }
+
+        #endregion
+
+        #region Expression Compare Editing
+
+        private void ComparisonSideKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_currentViewModel == null ||
+                sender is not ComboBox { SelectedItem: ExpressionKind newKind, Tag: string sideTag } combo)
+            {
+                return;
+            }
+
+            ConditionComparisonViewModel cmp = ResolveComparisonModel(combo);
+            if (cmp == null)
+            {
+                return;
+            }
+
+            bool isRightSide = string.Equals(sideTag, "Right", StringComparison.Ordinal);
+            ExpressionKind currentKind = isRightSide ? cmp.RightKind : cmp.LeftKind;
+            if (currentKind == newKind)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            _currentViewModel.SetComparisonSideKind(cmp, isRightSide, newKind);
+        }
+
+        private void AddComparisonSideElementMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not Button { Tag: string sideTag } button)
+            {
+                return;
+            }
+
+            ConditionComparisonViewModel cmp = ResolveComparisonModel(button);
+            if (cmp == null)
+            {
+                return;
+            }
+
+            bool isRightSide = string.Equals(sideTag, "Right", StringComparison.Ordinal);
+            ContextMenu menu = BuildAddExpressionElementMenu(kind =>
+            {
+                if (_editingPlotLabel != null)
+                {
+                    CommitEditPlotLabel(_editingPlotLabel);
+                }
+                _currentViewModel.AddElementToComparisonSide(cmp, isRightSide, kind);
+            });
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void ResetComparisonSide_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not Button { Tag: string sideTag } button)
+            {
+                return;
+            }
+
+            ConditionComparisonViewModel cmp = ResolveComparisonModel(button);
+            if (cmp == null)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            bool isRightSide = string.Equals(sideTag, "Right", StringComparison.Ordinal);
+            _currentViewModel.ResetComparisonSide(cmp, isRightSide);
+            e.Handled = true;
+        }
+
+        private void SwapComparisonSides_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not FrameworkElement element)
+            {
+                return;
+            }
+
+            ConditionComparisonViewModel cmp = ResolveComparisonModel(element);
+            if (cmp == null)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            _currentViewModel.SwapComparisonSides(cmp);
+            e.Handled = true;
+        }
+
+        private void AddArithmeticOperandMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not Button { DataContext: ArithmeticExpressionViewModel arith } button)
+            {
+                return;
+            }
+
+            ContextMenu menu = BuildAddExpressionElementMenu(kind =>
+            {
+                if (_editingPlotLabel != null)
+                {
+                    CommitEditPlotLabel(_editingPlotLabel);
+                }
+                _currentViewModel.AddArithmeticOperand(arith, kind);
+            });
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void ArithmeticOperandKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_currentViewModel == null ||
+                sender is not ComboBox { SelectedItem: ExpressionKind newKind, DataContext: ExpressionNodeViewModel operand } combo)
+            {
+                return;
+            }
+
+            if (operand.Kind == newKind)
+            {
+                return;
+            }
+
+            ArithmeticExpressionViewModel arith = FindOwningArithmeticExpression(combo);
+            if (arith == null)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            _currentViewModel.SetArithmeticOperandKind(arith, operand, newKind);
+        }
+
+        private void RemoveArithmeticOperand_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null ||
+                sender is not FrameworkElement { DataContext: ExpressionNodeViewModel operand } element)
+            {
+                return;
+            }
+
+            ConditionComparisonViewModel cmp = ResolveComparisonModel(element);
+            ArithmeticExpressionViewModel arith = FindOwningArithmeticExpression(element);
+            if (cmp == null || arith == null)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            _currentViewModel.RemoveArithmeticOperand(cmp, arith, operand);
+            e.Handled = true;
+        }
+
+        private static ContextMenu BuildAddExpressionElementMenu(Action<ExpressionKind> onAdd)
+        {
+            var menu = new ContextMenu();
+            AddMenuItem(menu, "Plot Variable (Bool / Int / Float)", () => onAdd(ExpressionKind.Plot));
+            AddMenuItem(menu, "Literal Value (i0 / f0)", () => onAdd(ExpressionKind.Literal));
+            AddMenuItem(menu, "Function Call", () => onAdd(ExpressionKind.Function));
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, "Nested Math Group (+ / − / × / ÷)", () => onAdd(ExpressionKind.Arithmetic));
+            return menu;
+        }
+
+        private static ConditionComparisonViewModel ResolveComparisonModel(DependencyObject element)
+        {
+            if (element is FrameworkElement fe)
+            {
+                if (fe.DataContext is ConditionComparisonViewModel directCmp)
+                {
+                    return directCmp;
+                }
+
+                if (fe.DataContext is ConditionVisualNode { ComparisonModel: { } visualCmp })
+                {
+                    return visualCmp;
+                }
+            }
+
+            ItemContainer container = FindAncestor<ItemContainer>(element);
+            return (container?.DataContext as ConditionVisualNode)?.ComparisonModel;
+        }
+
+        private static ArithmeticExpressionViewModel FindOwningArithmeticExpression(DependencyObject element)
+        {
+            DependencyObject current = element is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(element)
+                : LogicalTreeHelper.GetParent(element);
+
+            while (current != null)
+            {
+                if (current is ItemsControl ic && ic is not Selector && ic.DataContext is ArithmeticExpressionViewModel arith)
+                {
+                    return arith;
+                }
+
+                current = current is Visual or Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
+            }
+
+            return null;
+        }
+
+        #endregion
+
+        #region Semantic Plot Labeling
+
+        private static IPlotElementReference ResolvePlotElementReference(object dataContext)
+        {
+            return dataContext switch
+            {
+                IPlotElementReference plotRef => plotRef,
+                ConditionVisualNode { LeafModel: { } leaf } => leaf,
+                _ => null
+            };
+        }
+
+        private void PlotTitle_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ClickCount != 2 || (e.OriginalSource is DependencyObject source && FindAncestor<Button>(source) != null))
+            {
+                return;
+            }
+
+            IPlotElementReference plotRef = ResolvePlotElementReference((sender as FrameworkElement)?.DataContext);
+            if (plotRef != null)
+            {
+                BeginEditPlotLabel(plotRef);
+                e.Handled = true;
+            }
+        }
+
+        private void BeginEditPlotLabel_Click(object sender, RoutedEventArgs e)
+        {
+            IPlotElementReference plotRef = ResolvePlotElementReference((sender as FrameworkElement)?.DataContext);
+            if (plotRef != null)
+            {
+                BeginEditPlotLabel(plotRef);
+                e.Handled = true;
+            }
+        }
+
+        private void ClearPlotLabel_Click(object sender, RoutedEventArgs e)
+        {
+            IPlotElementReference plotRef = ResolvePlotElementReference((sender as FrameworkElement)?.DataContext);
+            if (plotRef is { HasUserPlotLabel: true })
+            {
+                if (ReferenceEquals(_editingPlotLabel, plotRef))
+                {
+                    CancelEditPlotLabel(plotRef);
+                }
+
+                _currentViewModel?.SetPlotSemanticLabel(plotRef, string.Empty);
+                e.Handled = true;
+            }
+        }
+
+        private void CommitEditPlotLabel_Click(object sender, RoutedEventArgs e)
+        {
+            IPlotElementReference plotRef = ResolvePlotElementReference((sender as FrameworkElement)?.DataContext) ?? _editingPlotLabel;
+            if (plotRef != null)
+            {
+                CommitEditPlotLabel(plotRef);
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void CancelEditPlotLabel_Click(object sender, RoutedEventArgs e)
+        {
+            IPlotElementReference plotRef = ResolvePlotElementReference((sender as FrameworkElement)?.DataContext) ?? _editingPlotLabel;
+            if (plotRef != null)
+            {
+                CancelEditPlotLabel(plotRef);
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void SemanticLabelEditor_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is TextBox tb && e.NewValue is true)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (tb.IsVisible)
+                    {
+                        tb.Focus();
+                        tb.SelectAll();
+                    }
+                });
+            }
+        }
+
+        private void SemanticLabelEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (sender is not TextBox tb)
+            {
+                return;
+            }
+
+            IPlotElementReference plotRef = ResolvePlotElementReference(tb.DataContext);
+            if (plotRef == null)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Enter)
+            {
+                plotRef.SemanticLabelDraft = tb.Text;
+                CommitEditPlotLabel(plotRef);
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                CancelEditPlotLabel(plotRef);
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void SemanticLabelEditor_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (sender is not TextBox tb)
+            {
+                return;
+            }
+
+            IPlotElementReference plotRef = ResolvePlotElementReference(tb.DataContext);
+            if (plotRef is { IsEditingSemanticLabel: true })
+            {
+                plotRef.SemanticLabelDraft = tb.Text;
+                CommitEditPlotLabel(plotRef);
+            }
+        }
+
+        private void NodeContextMenu_SetSemanticLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not MenuItem item)
+            {
+                return;
+            }
+
+            ConditionVisualNode visual = ResolveContextMenuNode(item);
+            if (visual?.LeafModel is not { } leaf)
+            {
+                return;
+            }
+
+            if (_editingPlotLabel != null)
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            string kind = leaf.PlotType.ToString().ToLowerInvariant();
+            string fallbackLine = !string.IsNullOrWhiteSpace(leaf.FallbackPlotPath)
+                ? $"\nFallback (BioWare / Plot Database): {leaf.FallbackPlotPath}"
+                : string.Empty;
+            string prompt = $"Enter semantic label for {kind} {leaf.PlotIndex} (leave blank to clear):{fallbackLine}";
+            Window owner = Window.GetWindow(this);
+            if (PromptDialog.Prompt(owner, prompt, $"Set {leaf.PlotType} Semantic Label", leaf.UserPlotLabel ?? string.Empty, selectText: true) is string label)
+            {
+                _currentViewModel.SetPlotSemanticLabel(leaf, label);
+            }
+
+            e.Handled = true;
+        }
+
+        private void NodeContextMenu_ClearSemanticLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not MenuItem item)
+            {
+                return;
+            }
+
+            ConditionVisualNode visual = ResolveContextMenuNode(item);
+            if (visual?.LeafModel is { HasUserPlotLabel: true } leaf)
+            {
+                if (ReferenceEquals(_editingPlotLabel, leaf))
+                {
+                    CancelEditPlotLabel(leaf);
+                }
+
+                _currentViewModel.SetPlotSemanticLabel(leaf, string.Empty);
+                e.Handled = true;
+            }
+        }
+
+        private void BeginEditPlotLabel(IPlotElementReference plotRef)
+        {
+            if (_editingPlotLabel != null && !ReferenceEquals(_editingPlotLabel, plotRef))
+            {
+                CommitEditPlotLabel(_editingPlotLabel);
+            }
+
+            plotRef.SemanticLabelDraft = plotRef.UserPlotLabel ?? string.Empty;
+            _editingPlotLabel = plotRef;
+            plotRef.IsEditingSemanticLabel = true;
+        }
+
+        private void CommitEditPlotLabel(IPlotElementReference plotRef)
+        {
+            if (plotRef == null || !plotRef.IsEditingSemanticLabel)
+            {
+                return;
+            }
+
+            string newLabel = plotRef.SemanticLabelDraft?.Trim() ?? string.Empty;
+            string existingLabel = plotRef.UserPlotLabel ?? string.Empty;
+            plotRef.IsEditingSemanticLabel = false;
+            if (ReferenceEquals(_editingPlotLabel, plotRef))
+            {
+                _editingPlotLabel = null;
+            }
+
+            if (!string.Equals(newLabel, existingLabel, StringComparison.Ordinal))
+            {
+                _currentViewModel?.SetPlotSemanticLabel(plotRef, newLabel);
+            }
+        }
+
+        private void CancelEditPlotLabel(IPlotElementReference plotRef)
+        {
+            if (plotRef == null)
+            {
+                return;
+            }
+
+            plotRef.IsEditingSemanticLabel = false;
+            plotRef.SemanticLabelDraft = plotRef.UserPlotLabel ?? string.Empty;
+            if (ReferenceEquals(_editingPlotLabel, plotRef))
+            {
+                _editingPlotLabel = null;
             }
         }
 

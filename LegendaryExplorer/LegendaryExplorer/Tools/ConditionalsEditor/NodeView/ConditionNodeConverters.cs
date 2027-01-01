@@ -32,6 +32,65 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
     }
 
     /// <summary>
+    /// Returns the list of <see cref="ExpressionKind"/> values for ComboBox binding.
+    /// </summary>
+    public sealed class ExpressionKindListConverter : IValueConverter
+    {
+        private static readonly ExpressionKind[] Values = Enum.GetValues<ExpressionKind>();
+
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => Values;
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            => Binding.DoNothing;
+    }
+
+    /// <summary>
+    /// Converts <see cref="ExpressionKind"/> to compact display labels.
+    /// </summary>
+    public sealed class ExpressionKindLabelConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            return value is ExpressionKind kind
+                ? kind switch
+                {
+                    ExpressionKind.Plot => "Plot",
+                    ExpressionKind.Literal => "Literal",
+                    ExpressionKind.Function => "Function",
+                    ExpressionKind.Arithmetic => "Math",
+                    _ => kind.ToString()
+                }
+                : value?.ToString() ?? string.Empty;
+        }
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            => Binding.DoNothing;
+    }
+
+    /// <summary>
+    /// Converts <see cref="ArithmeticOperator"/> to symbol + name labels for Node View.
+    /// </summary>
+    public sealed class ArithmeticOperatorLabelConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            return value is ArithmeticOperator op
+                ? op switch
+                {
+                    ArithmeticOperator.Add => "+ Add",
+                    ArithmeticOperator.Subtract => "− Subtract",
+                    ArithmeticOperator.Multiply => "× Multiply",
+                    ArithmeticOperator.Divide => "÷ Divide",
+                    _ => op.ToString()
+                }
+                : value?.ToString() ?? string.Empty;
+        }
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            => Binding.DoNothing;
+    }
+
+    /// <summary>
     /// Formats Nodify's double ViewportZoom (e.g. 1.0) as a percentage string ("100%").
     /// </summary>
     public sealed class ZoomPercentConverter : IValueConverter
@@ -57,6 +116,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
             => value is string s && !string.IsNullOrWhiteSpace(s) ? Visibility.Visible : Visibility.Collapsed;
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            => Binding.DoNothing;
+    }
+
+    /// <summary>
+    /// Returns Visible when boolean is false, Collapsed when true.
+    /// </summary>
+    public sealed class InverseBoolToVisibilityConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+            => value is true ? Visibility.Collapsed : Visibility.Visible;
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
             => Binding.DoNothing;

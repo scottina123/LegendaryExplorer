@@ -1,10 +1,14 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using LegendaryExplorer.Tools.ConditionalsEditor.NodeView;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
 using LegendaryExplorerCore.Unreal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -794,5 +798,329 @@ public class ConditionNodeGraphTests
         thread.Join();
 
         Assert.IsNull(threadException, $"Node/wire context menu test failed: {threadException}");
+    }
+
+    [TestMethod]
+    public void SemanticPlotLabeling_SetsPersistsClearsAndSyncsAcrossNodesWithoutMarkingGraphDirty()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_nodeview_plotlabels_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        PlotDatabases.ResetAllUserPlotLabels();
+        PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+        try
+        {
+            // Uses a real LE3 bool (197), real LE3 int (10184), and an expression comparison referencing the same int + an unknown float
+            const string expr =
+                "((plot.bools[197] == Bool false) && " +
+                "(plot.ints[10184] != i0) && " +
+                "((plot.ints[10184] + i1) > plot.floats[999123]))";
+
+            var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+            var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+            bool graphModifiedRaised = false;
+            nodeVm.GraphModified += (_, _) => graphModifiedRaised = true;
+
+            ConditionVisualNode boolNode = nodeVm.StartNode.StartTarget;
+            ConditionVisualNode intNode = boolNode.TrueTarget;
+            ConditionVisualNode cmpNode = intNode.TrueTarget;
+
+            var intOperand = (PlotRefExpressionViewModel)((ArithmeticExpressionViewModel)cmpNode.ComparisonModel.LeftSide).Operands[0];
+            var floatOperand = (PlotRefExpressionViewModel)cmpNode.ComparisonModel.RightSide;
+
+            string originalBoolFallback = boolNode.LeafModel.FallbackPlotPath;
+            string originalIntFallback = intNode.LeafModel.FallbackPlotPath;
+            Assert.IsFalse(string.IsNullOrWhiteSpace(originalBoolFallback));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(originalIntFallback));
+            Assert.IsFalse(boolNode.LeafModel.HasUserPlotLabel);
+            Assert.IsFalse(intNode.LeafModel.HasUserPlotLabel);
+            Assert.AreEqual("Unknown plot variable", floatOperand.DisplayTitle);
+
+            // Set semantic label with a dot (must NOT be split like a BioWare dotted path)
+            nodeVm.SetPlotSemanticLabel(boolNode.LeafModel, "Dr. Jack died in ME2", tempDir);
+            Assert.IsTrue(boolNode.LeafModel.HasUserPlotLabel);
+            Assert.AreEqual("Dr. Jack died in ME2", boolNode.LeafModel.DisplayTitle);
+            Assert.AreEqual(originalBoolFallback, boolNode.LeafModel.DisplaySubtitle);
+            Assert.AreEqual("Dr. Jack died in ME2", boolNode.LeafModel.PlotPath);
+
+            // Setting label on int leaf also updates the PlotRefExpressionViewModel referencing the same int AND GraphRoot
+            nodeVm.SetPlotSemanticLabel(intNode.LeafModel, "Priority Citadel II Completed", tempDir);
+            Assert.AreEqual("Priority Citadel II Completed", intNode.LeafModel.DisplayTitle);
+            Assert.AreEqual(originalIntFallback, intNode.LeafModel.DisplaySubtitle);
+            Assert.AreEqual("Priority Citadel II Completed", intOperand.DisplayTitle);
+            Assert.AreEqual(originalIntFallback, intOperand.DisplaySubtitle);
+            var rootIntLeaf = rootVm.RootGroup.Children.OfType<ConditionLeafViewModel>().Single(l => l.PlotIndex == 10184);
+            Assert.AreEqual("Priority Citadel II Completed", rootIntLeaf.DisplayTitle);
+
+            // Setting label on an unknown/custom float operand
+            nodeVm.SetPlotSemanticLabel(floatOperand, "Custom Mod Threshold", tempDir);
+            Assert.IsTrue(floatOperand.HasUserPlotLabel);
+            Assert.AreEqual("Custom Mod Threshold", floatOperand.DisplayTitle);
+            Assert.AreEqual(string.Empty, floatOperand.DisplaySubtitle);
+
+            // Semantic label edits must NEVER mark conditional expression dirty or pollute undo stack
+            Assert.IsFalse(graphModifiedRaised, "Setting semantic plot labels should not raise GraphModified.");
+            Assert.IsFalse(nodeVm.CanUndo, "Setting semantic plot labels should not push conditional undo entries.");
+            Assert.AreEqual(expr, nodeVm.GeneratedExpression);
+
+            // Reload from disk to verify persistence
+            PlotDatabases.ResetAllUserPlotLabels();
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+            Assert.IsTrue(PlotDatabases.TryGetUserBoolLabel(197, MEGame.LE3, out string reloadedBool));
+            Assert.AreEqual("Dr. Jack died in ME2", reloadedBool);
+            Assert.IsTrue(PlotDatabases.TryGetUserIntLabel(10184, MEGame.LE3, out string reloadedInt));
+            Assert.AreEqual("Priority Citadel II Completed", reloadedInt);
+            Assert.IsTrue(PlotDatabases.TryGetUserFloatLabel(999123, MEGame.LE3, out string reloadedFloat));
+            Assert.AreEqual("Custom Mod Threshold", reloadedFloat);
+
+            // Clear label reverts to BioWare fallback path
+            nodeVm.SetPlotSemanticLabel(boolNode.LeafModel, "", tempDir);
+            Assert.IsFalse(boolNode.LeafModel.HasUserPlotLabel);
+            Assert.AreEqual(originalBoolFallback, boolNode.LeafModel.PlotPath);
+            Assert.IsFalse(PlotDatabases.TryGetUserBoolLabel(197, MEGame.LE3, out _));
+            Assert.IsFalse(graphModifiedRaised);
+            Assert.IsFalse(nodeVm.CanUndo);
+        }
+        finally
+        {
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void NodeView_RendersSemanticLabelControlsAndContextMenuItems()
+    {
+        Exception threadException = null;
+        var thread = new Thread(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"lex_nodeview_ui_labels_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            PlotDatabases.ResetAllUserPlotLabels();
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            try
+            {
+                const string expr = "((plot.bools[197] == Bool false) && (plot.ints[10184] != i0))";
+                var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+                var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+                nodeVm.SetPlotSemanticLabel(PlotVarType.Bool, 197, "Jack dead in ME2", MEGame.LE3, tempDir);
+
+                var view = new ConditionNodeView { DataContext = nodeVm };
+                var hostWindow = new Window
+                {
+                    Content = view,
+                    Width = 1100,
+                    Height = 720,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    Left = -10000,
+                    Top = -10000
+                };
+                try
+                {
+                    hostWindow.Show();
+                    hostWindow.UpdateLayout();
+
+                    ConditionVisualNode b197 = nodeVm.StartNode.StartTarget;
+                    var container = (Nodify.ItemContainer)view.NodeCanvas.ItemContainerGenerator.ContainerFromItem(b197);
+                    Assert.IsNotNull(container);
+                    Assert.IsNotNull(container.ContextMenu);
+
+                    var setLabelItem = container.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Header, "Set Semantic Label..."));
+                    var clearLabelItem = container.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Header, "Clear Semantic Label"));
+
+                    Assert.AreEqual(Visibility.Visible, setLabelItem.Visibility);
+                    Assert.AreEqual(Visibility.Visible, clearLabelItem.Visibility);
+                    Assert.IsTrue(b197.LeafModel.HasUserPlotLabel);
+
+                    // Toggle inline editing state on the leaf model and verify layout updates cleanly without throwing
+                    b197.LeafModel.SemanticLabelDraft = b197.LeafModel.UserPlotLabel;
+                    b197.LeafModel.IsEditingSemanticLabel = true;
+                    hostWindow.UpdateLayout();
+                    b197.LeafModel.IsEditingSemanticLabel = false;
+                    hostWindow.UpdateLayout();
+
+                    Assert.IsFalse(nodeVm.CanUndo);
+                }
+                finally
+                {
+                    hostWindow.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+            finally
+            {
+                PlotDatabases.ResetAllUserPlotLabels();
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsNull(threadException, $"NodeView semantic label UI test failed: {threadException}");
+    }
+
+    [TestMethod]
+    public void ExpressionCompare_AddSwitchRemoveSwapAndUndoRedoWorkCleanly()
+    {
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText("Bool false");
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        // Replace starter literal with a new Expression Compare node
+        ConditionVisualNode exprNode = nodeVm.AddConditionNode(ConditionNodeKind.Expression, attachFromPin: nodeVm.StartNode.StartOutPin, spliceExistingTarget: false);
+        Assert.IsNotNull(exprNode.ComparisonModel);
+        ConditionComparisonViewModel cmp = exprNode.ComparisonModel;
+
+        // Default Node View Expression Compare starts ready to compare two plot variables
+        Assert.AreEqual(ExpressionKind.Plot, cmp.LeftKind);
+        Assert.AreEqual(ExpressionKind.Plot, cmp.RightKind);
+        Assert.AreEqual("(plot.ints[0] == plot.ints[0])", nodeVm.GeneratedExpression);
+
+        // Configure both plot variables and operator
+        ((PlotRefExpressionViewModel)cmp.LeftSide).PlotIndex = 10165;
+        ((PlotRefExpressionViewModel)cmp.RightSide).PlotIndex = 10269;
+        cmp.Operator = ComparisonOperator.NotEqual;
+        Assert.AreEqual("(plot.ints[10165] != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Add another element (Literal) to the left side -> wraps into Arithmetic (plot.ints[10165] + i0)
+        nodeVm.AddElementToComparisonSide(cmp, isRightSide: false, ExpressionKind.Literal);
+        Assert.IsTrue(cmp.IsLeftArithmetic);
+        var leftArith = (ArithmeticExpressionViewModel)cmp.LeftSide;
+        Assert.HasCount(2, leftArith.Operands);
+        ((LiteralExpressionViewModel)leftArith.Operands[1]).Value = "i2";
+        Assert.AreEqual("((plot.ints[10165] + i2) != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Add a 3rd element (Plot) to the arithmetic expression and verify newly subscribed operand edits propagate
+        nodeVm.AddArithmeticOperand(leftArith, ExpressionKind.Plot);
+        Assert.HasCount(3, leftArith.Operands);
+        ((PlotRefExpressionViewModel)leftArith.Operands[2]).PlotIndex = 500;
+        Assert.AreEqual("((plot.ints[10165] + i2 + plot.ints[500]) != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Change operand kind inside arithmetic (3rd operand Plot -> Literal)
+        nodeVm.SetArithmeticOperandKind(leftArith, leftArith.Operands[2], ExpressionKind.Literal);
+        ((LiteralExpressionViewModel)leftArith.Operands[2]).Value = "i5";
+        Assert.AreEqual("((plot.ints[10165] + i2 + i5) != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Remove 3rd operand -> remains 2-operand arithmetic
+        nodeVm.RemoveArithmeticOperand(cmp, leftArith, leftArith.Operands[2]);
+        Assert.IsTrue(cmp.IsLeftArithmetic);
+        Assert.HasCount(2, leftArith.Operands);
+        Assert.AreEqual("((plot.ints[10165] + i2) != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Verify compiles cleanly to .cnd bytecode
+        byte[] compiled = ME3ConditionalsCompiler.Compile(nodeVm.GeneratedExpression);
+        Assert.IsGreaterThan(0, compiled.Length);
+
+        // Remove 2nd operand from 2-operand arithmetic -> cleanly unwraps back to single PlotRef
+        nodeVm.RemoveArithmeticOperand(cmp, leftArith, leftArith.Operands[1]);
+        Assert.IsFalse(cmp.IsLeftArithmetic);
+        Assert.AreEqual(ExpressionKind.Plot, cmp.LeftKind);
+        Assert.AreEqual("(plot.ints[10165] != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Undo restores the 2-operand arithmetic!
+        Assert.IsTrue(nodeVm.Undo());
+        exprNode = nodeVm.StartNode.StartTarget;
+        Assert.IsTrue(exprNode.ComparisonModel.IsLeftArithmetic);
+        Assert.AreEqual("((plot.ints[10165] + i2) != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Redo re-applies the unwrap
+        Assert.IsTrue(nodeVm.Redo());
+        exprNode = nodeVm.StartNode.StartTarget;
+        Assert.IsFalse(exprNode.ComparisonModel.IsLeftArithmetic);
+        Assert.AreEqual("(plot.ints[10165] != plot.ints[10269])", nodeVm.GeneratedExpression);
+
+        // Swap left and right sides
+        nodeVm.SwapComparisonSides(exprNode.ComparisonModel);
+        Assert.AreEqual("(plot.ints[10269] != plot.ints[10165])", nodeVm.GeneratedExpression);
+
+        // Reset right side from Plot -> Literal, then switch back to Plot
+        nodeVm.ResetComparisonSide(exprNode.ComparisonModel, isRightSide: true);
+        Assert.AreEqual(ExpressionKind.Literal, exprNode.ComparisonModel.RightKind);
+        Assert.IsFalse(exprNode.ComparisonModel.CanResetRight);
+        Assert.AreEqual("(plot.ints[10269] != i0)", nodeVm.GeneratedExpression);
+
+        nodeVm.SetComparisonSideKind(exprNode.ComparisonModel, isRightSide: true, ExpressionKind.Plot);
+        Assert.AreEqual(ExpressionKind.Plot, exprNode.ComparisonModel.RightKind);
+        Assert.IsTrue(exprNode.ComparisonModel.CanResetRight);
+        Assert.AreEqual("(plot.ints[10269] != plot.ints[0])", nodeVm.GeneratedExpression);
+    }
+
+    [TestMethod]
+    public void NodeView_RendersExpressionCompareControlsAndArithmeticOperandsCleanly()
+    {
+        Exception threadException = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                const string expr = "(((plot.ints[10165] + i2) != plot.ints[10269]) && (plot.ints[100] == plot.ints[200]))";
+                var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+                var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+                var view = new ConditionNodeView { DataContext = nodeVm };
+                var hostWindow = new Window
+                {
+                    Content = view,
+                    Width = 1100,
+                    Height = 720,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    Left = -10000,
+                    Top = -10000
+                };
+                try
+                {
+                    hostWindow.Show();
+                    hostWindow.UpdateLayout();
+
+                    ConditionVisualNode firstCmp = nodeVm.StartNode.StartTarget;
+                    Assert.IsTrue(firstCmp.IsComparison);
+                    Assert.IsTrue(firstCmp.ComparisonModel.IsLeftArithmetic);
+
+                    // Exercise adding and removing an operand while WPF templates are live-bound
+                    var arith = (ArithmeticExpressionViewModel)firstCmp.ComparisonModel.LeftSide;
+                    nodeVm.AddArithmeticOperand(arith, ExpressionKind.Plot);
+                    hostWindow.UpdateLayout();
+                    Assert.HasCount(3, arith.Operands);
+
+                    nodeVm.RemoveArithmeticOperand(firstCmp.ComparisonModel, arith, arith.Operands[2]);
+                    hostWindow.UpdateLayout();
+                    Assert.HasCount(2, arith.Operands);
+
+                    nodeVm.RemoveArithmeticOperand(firstCmp.ComparisonModel, arith, arith.Operands[1]);
+                    hostWindow.UpdateLayout();
+                    Assert.IsFalse(firstCmp.ComparisonModel.IsLeftArithmetic);
+                }
+                finally
+                {
+                    hostWindow.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsNull(threadException, $"NodeView Expression Compare UI test failed: {threadException}");
     }
 }
