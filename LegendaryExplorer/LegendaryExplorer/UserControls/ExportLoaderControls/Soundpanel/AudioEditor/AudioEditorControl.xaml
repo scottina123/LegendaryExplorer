@@ -56,11 +56,7 @@
     <Grid Margin="6,6,6,4">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*" MinHeight="145"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -109,8 +105,21 @@
             </StackPanel>
         </DockPanel>
 
-        <!-- Row 1: Transport, Clipboard, Undo/Redo, Load File, Zoom -->
-        <DockPanel Grid.Row="1" Margin="0,0,0,5" LastChildFill="False">
+        <!-- Row 1: Inner Audio Editor Tabs (Waveform | Species Filters) -->
+        <TabControl x:Name="EditorModeTabControl" Grid.Row="1" Margin="0,0,0,5"
+                    SelectionChanged="EditorModeTabControl_SelectionChanged">
+            <TabItem x:Name="WaveformEditorSubTab" Header="Waveform">
+                <Grid Margin="4,5,4,2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*" MinHeight="135"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Row 0: Transport, Clipboard, Undo/Redo, Load File, Zoom -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,5" LastChildFill="False">
             <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="PlayPauseButton" Style="{StaticResource ToolbarIconButtonStyle}"
                         Click="PlayPause_Click" IsEnabled="{Binding HasAudio}" ToolTip="Play / Pause (Space)">
@@ -220,8 +229,8 @@
             </StackPanel>
         </DockPanel>
 
-        <!-- Row 2: Interactive Waveform Canvas -->
-        <local:WaveformEditorControl x:Name="WaveformView" Grid.Row="2" MinHeight="145">
+        <!-- Row 1: Interactive Waveform Canvas -->
+        <local:WaveformEditorControl x:Name="WaveformView" Grid.Row="1" MinHeight="135">
             <local:WaveformEditorControl.ContextMenu>
                 <ContextMenu Opened="WaveformContextMenu_Opened">
                     <MenuItem Header="Play / Pause" InputGestureText="Space" Click="PlayPause_Click"/>
@@ -269,14 +278,14 @@
             </local:WaveformEditorControl.ContextMenu>
         </local:WaveformEditorControl>
 
-        <!-- Row 3: Horizontal pan scrollbar (visible when zoomed in) -->
-        <ScrollBar x:Name="WaveformScrollBar" Grid.Row="3" Orientation="Horizontal" Height="14" Margin="0,2,0,0"
+        <!-- Row 2: Horizontal pan scrollbar (visible when zoomed in) -->
+        <ScrollBar x:Name="WaveformScrollBar" Grid.Row="2" Orientation="Horizontal" Height="14" Margin="0,2,0,0"
                    Minimum="0" Maximum="1" ViewportSize="1" SmallChange="0.02" LargeChange="0.15"
                    Visibility="{Binding IsZoomedIn, Converter={StaticResource BoolToVis}}"
                    Scroll="WaveformScrollBar_Scroll"/>
 
-        <!-- Row 4: Selection readout & track diagnostics -->
-        <DockPanel Grid.Row="4" Margin="2,4,2,5" LastChildFill="True">
+        <!-- Row 3: Selection readout & track diagnostics -->
+        <DockPanel Grid.Row="3" Margin="2,4,2,5" LastChildFill="True">
             <TextBlock DockPanel.Dock="Right" Text="{Binding TrackDiagnosticsText}" FontSize="11"
                        VerticalAlignment="Center" Margin="8,0,0,0"
                        Foreground="{DynamicResource SecondaryTextBrush}"/>
@@ -284,8 +293,8 @@
                        TextTrimming="CharacterEllipsis"/>
         </DockPanel>
 
-        <!-- Row 5: Editing Action Buttons -->
-        <WrapPanel Grid.Row="5" Orientation="Horizontal" Margin="0,0,0,4">
+        <!-- Row 4: Editing Action Buttons -->
+        <WrapPanel Grid.Row="4" Orientation="Horizontal" Margin="0,0,0,2">
             <Button Content="Delete selection" Style="{StaticResource ActionButtonStyle}"
                     Click="DeleteSelection_Click" IsEnabled="{Binding HasSelection}"
                     ToolTip="Remove selected section and close the gap (Del)"/>
@@ -525,9 +534,15 @@
                 </lexui:DropDownButton.DropDownContent>
             </lexui:DropDownButton>
         </WrapPanel>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="SpeciesFiltersSubTab" Header="Species Filters">
+                <local:SpeciesFilterControl x:Name="SpeciesFilterView"/>
+            </TabItem>
+        </TabControl>
 
-        <!-- Row 6: AFC Destination & Save / Export Footer -->
-        <Border Grid.Row="6" Padding="7,6" CornerRadius="4" BorderThickness="1"
+        <!-- Row 2: AFC Destination & Save / Export Footer -->
+        <Border Grid.Row="2" Padding="7,6" CornerRadius="4" BorderThickness="1"
                 BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
                 Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
             <StackPanel>

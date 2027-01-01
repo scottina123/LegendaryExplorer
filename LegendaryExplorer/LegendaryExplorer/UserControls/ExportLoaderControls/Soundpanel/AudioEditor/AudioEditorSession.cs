@@ -533,6 +533,24 @@ public sealed class AudioEditorSession
         return true;
     }
 
+    public bool ApplySpeciesFilter(SpeciesVoiceFilterSettings settings, bool selectionOnly = true, AudioEditorBuffer preRendered = null)
+    {
+        if (!HasAudio || settings == null || CurrentBuffer.FrameCount <= 1) return false;
+        (int start, int end) = selectionOnly && HasSelection
+            ? (SelectionStartFrame, SelectionEndFrame)
+            : (0, CurrentBuffer.FrameCount);
+        if (end - start <= 1) return false;
+
+        var filtered = preRendered ?? SpeciesVoiceFilters.Apply(CurrentBuffer, start, end, settings);
+        if (ReferenceEquals(filtered, CurrentBuffer)) return false;
+
+        string name = SpeciesVoiceFilters.GetPreset(settings.Preset).DisplayName;
+        PushUndo($"{name} Filter");
+        CurrentBuffer = filtered;
+        StateChanged?.Invoke();
+        return true;
+    }
+
     public bool AddSplit(int frame)
     {
         if (!HasAudio) return false;

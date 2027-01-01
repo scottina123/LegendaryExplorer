@@ -369,6 +369,71 @@ public class AudioEditorTests
     }
 
     [TestMethod]
+    public void AllEightSpeciesVoiceFiltersRenderCleanlyPreserveLengthAndSupportUndo()
+    {
+        Assert.AreEqual(8, SpeciesVoiceFilters.Presets.Count);
+
+        // Multi-harmonic voice-like test signal (fundamental + overtones, stereo, 24 kHz, 0.5s)
+        int sr = 24000;
+        int frames = 12000;
+        var samples = new float[frames * 2];
+        for (int f = 0; f < frames; f++)
+        {
+            double t = (double)f / sr;
+            float v = (float)(0.30 * Math.Sin(2 * Math.PI * 180 * t)
+                            + 0.18 * Math.Sin(2 * Math.PI * 540 * t)
+                            + 0.10 * Math.Sin(2 * Math.PI * 1450 * t));
+            samples[f * 2] = v;
+            samples[f * 2 + 1] = v;
+        }
+        var buf = new AudioEditorBuffer(samples, sr, 2);
+
+        var renderedByPreset = new System.Collections.Generic.Dictionary<SpeciesVoicePresetId, AudioEditorBuffer>();
+        foreach (var preset in SpeciesVoiceFilters.Presets)
+        {
+            var filtered = SpeciesVoiceFilters.Apply(buf, 0, buf.FrameCount, preset.CreateDefaultSettings());
+            Assert.AreEqual(buf.FrameCount, filtered.FrameCount, $"Frame count changed for {preset.DisplayName}");
+            Assert.AreEqual(buf.SampleRate, filtered.SampleRate);
+            Assert.AreEqual(buf.Channels, filtered.Channels);
+            Assert.IsTrue(filtered.Samples.All(s => float.IsFinite(s) && MathF.Abs(s) <= 1.0f),
+                $"Invalid/clipping sample in {preset.DisplayName}");
+
+            float peak = filtered.ComputePeakAmplitude();
+            Assert.IsTrue(peak > 0.1f, $"Unexpectedly quiet output for {preset.DisplayName}: {peak}");
+
+            // Confirm filter actually transformed the signal
+            double diff = 0;
+            for (int i = 0; i < buf.Samples.Length; i++)
+                diff += Math.Abs(buf.Samples[i] - filtered.Samples[i]);
+            Assert.IsTrue(diff / buf.Samples.Length > 0.01, $"Filter {preset.DisplayName} barely altered signal");
+
+            renderedByPreset[preset.Id] = filtered;
+        }
+
+        // Confirm Male/Female variants produce acoustically distinct results
+        static double MeanAbsDiff(AudioEditorBuffer a, AudioEditorBuffer b)
+        {
+            double sum = 0;
+            for (int i = 0; i < a.Samples.Length; i++) sum += Math.Abs(a.Samples[i] - b.Samples[i]);
+            return sum / a.Samples.Length;
+        }
+        Assert.IsTrue(MeanAbsDiff(renderedByPreset[SpeciesVoicePresetId.QuarianMale], renderedByPreset[SpeciesVoicePresetId.QuarianFemale]) > 0.01);
+        Assert.IsTrue(MeanAbsDiff(renderedByPreset[SpeciesVoicePresetId.TurianMale], renderedByPreset[SpeciesVoicePresetId.TurianFemale]) > 0.01);
+        Assert.IsTrue(MeanAbsDiff(renderedByPreset[SpeciesVoicePresetId.DrellMale], renderedByPreset[SpeciesVoicePresetId.DrellFemale]) > 0.01);
+
+        // Selection-only application via session preserves outside region and supports Undo
+        var session = new AudioEditorSession();
+        session.Load(buf);
+        session.SetSelectionFrames(3000, 9000);
+        Assert.IsTrue(session.ApplySpeciesFilter(SpeciesVoiceFilters.GetPreset(SpeciesVoicePresetId.QuarianFemale).CreateDefaultSettings(), selectionOnly: true));
+        Assert.AreEqual(buf.Samples[500], session.CurrentBuffer.Samples[500], 1e-6f);
+        Assert.AreEqual(buf.Samples[22000], session.CurrentBuffer.Samples[22000], 1e-6f);
+        Assert.IsTrue(session.UndoDescription.Contains("Quarian (Female)"));
+        Assert.IsTrue(session.Undo());
+        Assert.AreEqual(buf.Samples[12000], session.CurrentBuffer.Samples[12000], 1e-6f);
+    }
+
+    [TestMethod]
     public void SoundpanelAndAudioEditorControlLoadInWpfWithoutErrors()
     {
         WpfTestDispatcher.Run(() =>
@@ -399,13 +464,25 @@ public class AudioEditorTests
             Assert.IsTrue(panel.AudioEditorView.HasAudio);
             Assert.IsTrue(panel.AudioEditorView.CanApply);
 
-            // FX toggle stays two-way synchronized between Soundpanel and AudioEditorView
+            // FX toggle stays two-way synchronized between Soundpanel, AudioEditorView, and inner SpeciesFilterView
+            var speciesView = panel.AudioEditorView.SpeciesFilterView;
+            Assert.IsNotNull(speciesView);
+            Assert.AreEqual(8, speciesView.Presets.Count);
             Assert.IsFalse(panel.ApplyBankEffects);
             Assert.IsFalse(panel.AudioEditorView.ApplyBankEffects);
+            Assert.IsFalse(speciesView.ApplyBankEffects);
             panel.ApplyBankEffects = true;
             Assert.IsTrue(panel.AudioEditorView.ApplyBankEffects);
-            panel.AudioEditorView.ApplyBankEffects = false;
+            Assert.IsTrue(speciesView.ApplyBankEffects);
+            speciesView.ApplyBankEffects = false;
             Assert.IsFalse(panel.ApplyBankEffects);
+            Assert.IsFalse(panel.AudioEditorView.ApplyBankEffects);
+
+            panel.AudioEditorView.OpenSpeciesFiltersSubTab();
+            Assert.AreEqual(panel.AudioEditorView.SpeciesFiltersSubTab, panel.AudioEditorView.EditorModeTabControl.SelectedItem);
+            Assert.IsTrue(speciesView.HasAudio);
+            panel.AudioEditorView.OpenWaveformSubTab();
+            Assert.AreEqual(panel.AudioEditorView.WaveformEditorSubTab, panel.AudioEditorView.EditorModeTabControl.SelectedItem);
 
             // Switching to playback-only hides the Audio Editor tab and returns to Player tab
             panel.PlayBackOnlyMode = true;

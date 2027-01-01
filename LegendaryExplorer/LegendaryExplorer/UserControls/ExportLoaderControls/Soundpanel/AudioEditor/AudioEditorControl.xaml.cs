@@ -60,6 +60,10 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
 
     private AudioEditorTargetInfo _targetInfo;
     private AfcNameValidationResult _afcValidation;
+
+    internal AudioEditorSession Session => _session;
+    internal AudioEditorTargetInfo TargetInfo => _targetInfo;
+    public event Action TargetInfoChanged;
     private bool _syncingGainControls;
     private bool _syncingSpeedControls;
     private bool _syncingPitchControls;
@@ -94,8 +98,38 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
         };
         _playbackTimer.Tick += PlaybackTimer_Tick;
 
+        SpeciesFilterView.AttachAudioEditor(this);
+        SpeciesFilterView.OpenAudioEditorRequested += OpenWaveformSubTab;
+        SpeciesFilterView.SetBinding(SpeciesFilterControl.ApplyBankEffectsProperty,
+            new System.Windows.Data.Binding(nameof(ApplyBankEffects)) { Source = this, Mode = System.Windows.Data.BindingMode.TwoWay });
+
         ResetTargetInfo();
         RefreshAllUiState(resetView: true);
+    }
+
+    public void OpenWaveformSubTab()
+    {
+        if (EditorModeTabControl != null && WaveformEditorSubTab != null)
+            EditorModeTabControl.SelectedItem = WaveformEditorSubTab;
+    }
+
+    public void OpenSpeciesFiltersSubTab()
+    {
+        if (EditorModeTabControl != null && SpeciesFiltersSubTab != null)
+            EditorModeTabControl.SelectedItem = SpeciesFiltersSubTab;
+    }
+
+    private void EditorModeTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, EditorModeTabControl)) return;
+        if (EditorModeTabControl.SelectedItem == SpeciesFiltersSubTab)
+        {
+            StopPlayback();
+        }
+        else
+        {
+            SpeciesFilterView?.StopPlayback();
+        }
     }
 
     public static readonly DependencyProperty ApplyBankEffectsProperty = DependencyProperty.Register(
@@ -343,6 +377,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
     {
         _playbackTimer.Stop();
         _playback.Stop();
+        SpeciesFilterView?.StopPlayback();
         UpdatePeakMeterVisual(0f);
         UpdatePlayButtonVisual();
     }
@@ -358,6 +393,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
     public void Dispose()
     {
         _playbackTimer.Stop();
+        SpeciesFilterView?.Dispose();
         _playback.Dispose();
     }
 
@@ -1567,6 +1603,7 @@ public partial class AudioEditorControl : UserControl, INotifyPropertyChanged, I
         OnPropertyChanged(nameof(ExportWavButtonText));
         OnPropertyChanged(nameof(ExportWavTooltip));
         OnPropertyChanged(nameof(ExportClipsTooltip));
+        TargetInfoChanged?.Invoke();
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string name = null)

@@ -265,7 +265,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 var elhw = new ExportLoaderHostedWindow(popped, CurrentLoadedExport)
                 {
                     Title = $"Sound Player - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}",
-                    Height = openInEditor ? 540 : 400,
+                    Height = openInEditor ? 580 : 400,
                     Width = openInEditor ? 760 : 400
                 };
                 elhw.Show();
@@ -2110,6 +2110,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             _audioEditorLoadedSource = sourceKey;
             if (sourceKey == null)
             {
+                if (!forceReload && AudioEditorView.HasAudio)
+                {
+                    // Preserve standalone external audio loaded directly via Audio Editor's "Load..." button.
+                    return;
+                }
+
                 string emptyMsg = CurrentLoadedExport?.ClassName == "WwiseBank"
                     ? "Select an embedded WEM in the Player tab to edit"
                     : "No playable audio selected";

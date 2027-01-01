@@ -1,0 +1,256 @@
+<UserControl x:Class="LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor.SpeciesFilterControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:fa="http://schemas.fontawesome.com/icons/"
+             xmlns:local="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.AudioEditor"
+             mc:Ignorable="d"
+             d:DesignHeight="480" d:DesignWidth="540"
+             Unloaded="SpeciesFilterControl_Unloaded"
+             DataContext="{Binding RelativeSource={RelativeSource Self}}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <Style x:Key="CompactIconButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="MinWidth" Value="28"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+        </Style>
+        <Style x:Key="CompactToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid Margin="8,6,8,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Header, track name, Undo/Redo/Revert & FX -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,6" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <ToggleButton Style="{StaticResource CompactToggleStyle}"
+                                  IsChecked="{Binding ApplyBankEffects, Mode=TwoWay}"
+                                  IsEnabled="{Binding HasAudio}"
+                                  ToolTip="Apply Wwise/ISACT bank effects during preview and WAV export">
+                        <TextBlock Text="FX" FontSize="11" FontWeight="SemiBold"/>
+                    </ToggleButton>
+                    <Button Style="{StaticResource CompactIconButtonStyle}" Click="Undo_Click"
+                            IsEnabled="{Binding CanUndo}" ToolTip="{Binding UndoTooltip}">
+                        <fa:ImageAwesome Icon="Solid_Undo" Width="12" Height="12"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </Button>
+                    <Button Style="{StaticResource CompactIconButtonStyle}" Click="Redo_Click"
+                            IsEnabled="{Binding CanRedo}" ToolTip="{Binding RedoTooltip}">
+                        <fa:ImageAwesome Icon="Solid_Redo" Width="12" Height="12"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </Button>
+                    <Button Style="{StaticResource CompactIconButtonStyle}" Margin="0" Click="Revert_Click"
+                            IsEnabled="{Binding DiffersFromOriginal}" ToolTip="Revert audio to original (undoable)">
+                        <fa:ImageAwesome Icon="Solid_History" Width="12" Height="12"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <fa:ImageAwesome Icon="Solid_Headphones" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                                     Foreground="{DynamicResource AudioEntryTextBrush}"/>
+                    <TextBlock Text="{Binding TrackDisplayName}" FontWeight="SemiBold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="260"
+                               ToolTip="{Binding TrackDisplayName}"/>
+                    <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" VerticalAlignment="Center"
+                            Background="#33D97706" BorderBrush="#FFD97706" BorderThickness="1"
+                            Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Modified" FontSize="10" FontWeight="SemiBold" Foreground="#FFF59E0B"/>
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Row 1: Species Preset Grid -->
+            <Border Grid.Row="1" Margin="0,0,0,8" Padding="6" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                <StackPanel>
+                    <TextBlock Text="Species Voice Filter" FontWeight="SemiBold" Margin="2,0,0,6"/>
+                    <ListBox x:Name="SpeciesListBox"
+                             ItemsSource="{Binding Presets}"
+                             SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="Margin" Value="2"/>
+                                <Setter Property="Padding" Value="8,6"/>
+                                <Setter Property="Width" Value="185"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:SpeciesVoicePresetDefinition}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="12"/>
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="10.5"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="{Binding SelectedPresetDescription}" TextWrapping="Wrap"
+                               FontSize="11" Margin="4,6,4,2"
+                               Foreground="{DynamicResource SecondaryTextBrush}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Row 2: Fine-Tuning Sliders -->
+            <Border Grid.Row="2" Margin="0,0,0,8" Padding="10,8" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="Reset Defaults" Padding="8,2" FontSize="11"
+                                Click="ResetPresetDefaults_Click"
+                                ToolTip="Reset sliders back to this species preset's default settings"/>
+                        <TextBlock Text="Filter Parameters" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <Grid Margin="0,2,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="108"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Intensity / Mix" VerticalAlignment="Center" FontSize="11.5"/>
+                        <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding IntensityPercent, Mode=TwoWay}"
+                                VerticalAlignment="Center" Margin="6,0"/>
+                        <TextBlock Grid.Column="2" Text="{Binding IntensityDisplayText}" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" FontSize="11.5"/>
+                    </Grid>
+
+                    <Grid Margin="0,2,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="108"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Pitch Offset" VerticalAlignment="Center" FontSize="11.5"/>
+                        <Slider Grid.Column="1" Minimum="-6" Maximum="6" TickFrequency="0.5"
+                                Value="{Binding PitchSemitones, Mode=TwoWay}"
+                                VerticalAlignment="Center" Margin="6,0"/>
+                        <TextBlock Grid.Column="2" Text="{Binding PitchDisplayText}" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" FontSize="11.5"/>
+                    </Grid>
+
+                    <Grid Margin="0,2,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="108"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Resonance" VerticalAlignment="Center" FontSize="11.5"
+                                   ToolTip="Controls flange depth, helmet cavity resonance, throat texture, or rebreather fullness"/>
+                        <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding ResonancePercent, Mode=TwoWay}"
+                                VerticalAlignment="Center" Margin="6,0"/>
+                        <TextBlock Grid.Column="2" Text="{Binding ResonanceDisplayText}" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" FontSize="11.5"/>
+                    </Grid>
+
+                    <Grid Margin="0,2,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="108"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Ambience" VerticalAlignment="Center" FontSize="11.5"
+                                   ToolTip="Controls spatial reverb and room/translator tail"/>
+                        <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding AmbiencePercent, Mode=TwoWay}"
+                                VerticalAlignment="Center" Margin="6,0"/>
+                        <TextBlock Grid.Column="2" Text="{Binding AmbienceDisplayText}" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" FontSize="11.5"/>
+                    </Grid>
+
+                    <CheckBox Margin="0,6,0,0" FontSize="11.5"
+                              IsChecked="{Binding ApplyToSelectionOnly, Mode=TwoWay}"
+                              Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}"
+                              Content="{Binding SelectionScopeLabel}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Row 3: Live Preview Transport -->
+            <Border Grid.Row="3" Margin="0,0,0,8" Padding="8,6" CornerRadius="4" BorderThickness="1"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                <DockPanel LastChildFill="False">
+                    <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PreviewButton" Padding="10,4" Margin="0,0,4,0"
+                                Click="PreviewPlayPause_Click" IsEnabled="{Binding CanPreview}"
+                                ToolTip="Preview the selected species filter on the current audio">
+                            <StackPanel Orientation="Horizontal">
+                                <fa:ImageAwesome x:Name="PreviewPlayIcon" Icon="Solid_Play" Width="11" Height="11" Margin="0,0,5,0"
+                                                 Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                                <TextBlock Text="{Binding PreviewButtonText}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource CompactIconButtonStyle}" Click="StopPreview_Click"
+                                IsEnabled="{Binding HasAudio}" ToolTip="Stop preview">
+                            <fa:ImageAwesome Icon="Solid_Stop" Width="11" Height="11"
+                                             Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </Button>
+                        <ToggleButton Style="{StaticResource CompactToggleStyle}"
+                                      IsChecked="{Binding LoopPreview, Mode=TwoWay}"
+                                      IsEnabled="{Binding HasAudio}"
+                                      ToolTip="Loop preview continuously">
+                            <TextBlock Text="Loop" FontSize="11"/>
+                        </ToggleButton>
+                        <ToggleButton Style="{StaticResource CompactToggleStyle}"
+                                      IsChecked="{Binding PreviewDryMode, Mode=TwoWay}"
+                                      IsEnabled="{Binding HasAudio}"
+                                      ToolTip="Toggle between unfiltered audio (Dry) and species-filtered preview">
+                            <TextBlock Text="Dry" FontSize="11"/>
+                        </ToggleButton>
+                    </WrapPanel>
+
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <fa:ImageAwesome Icon="Solid_VolumeUp" Width="12" Height="12" Margin="0,0,5,0"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <Slider x:Name="PreviewVolumeSlider" Width="70" Minimum="0" Maximum="1" Value="0.75"
+                                VerticalAlignment="Center" IsMoveToPointEnabled="True"
+                                ValueChanged="PreviewVolumeSlider_ValueChanged"
+                                ToolTip="Preview volume"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Row 4: Apply / Export / Switch to Audio Editor -->
+            <DockPanel Grid.Row="4" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="{Binding StatusText}" FontSize="11" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SecondaryTextBrush}" Margin="2,0,8,0"/>
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="Back to Waveform" Padding="9,4" Margin="0,0,5,4"
+                            Click="OpenInAudioEditor_Click" IsEnabled="{Binding HasAudio}"
+                            ToolTip="Switch back to the Waveform tab inside Audio Editor"/>
+                    <Button Content="Export Filtered WAV…" Padding="9,4" Margin="0,0,5,4"
+                            Click="ExportFilteredWav_Click" IsEnabled="{Binding CanPreview}"
+                            ToolTip="Render and save the filtered audio directly to a WAV file"/>
+                    <Button Content="Apply Filter" Padding="12,4" Margin="0,0,0,4" FontWeight="SemiBold"
+                            Click="ApplyFilter_Click" IsEnabled="{Binding CanPreview}"
+                            ToolTip="Apply this species filter to the audio (undoable, ready to apply to export below)"/>
+                </WrapPanel>
+            </DockPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>
