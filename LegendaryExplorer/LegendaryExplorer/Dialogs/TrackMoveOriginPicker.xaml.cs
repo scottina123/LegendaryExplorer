@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.InterpEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
@@ -122,10 +123,12 @@ public partial class TrackMoveOriginPicker : Window
             ? TLKManagerWPF.GlobalFindStrRefbyID(stringRef.Value, package)
             : null;
 
-        var subtitleParts = new List<string> { $"Group: {groupName}" };
-        if (!string.IsNullOrWhiteSpace(findActor))
+        string formattedGroupName = ActorTagLookup.FormatTag(groupName, package);
+        string formattedFindActor = ActorTagLookup.FormatTag(findActor, package);
+        var subtitleParts = new List<string> { $"Group: {formattedGroupName}" };
+        if (!string.IsNullOrWhiteSpace(formattedFindActor))
         {
-            subtitleParts.Add($"FindActor: {findActor}");
+            subtitleParts.Add($"FindActor: {formattedFindActor}");
         }
         subtitleParts.Add(stringRef is null
             ? "TLK: unavailable"
@@ -133,7 +136,7 @@ public partial class TrackMoveOriginPicker : Window
 
         string displayName = $"#{track.UIndex} {track.ObjectName.Instanced}";
         string subtitle = string.Join("  •  ", subtitleParts);
-        string searchText = string.Join('\n', displayName, groupName, findActor, stringRef?.ToString(CultureInfo.InvariantCulture), tlkText);
+        string searchText = string.Join('\n', displayName, formattedGroupName, formattedFindActor, stringRef?.ToString(CultureInfo.InvariantCulture), tlkText);
         return new TrackItem(track, displayName, subtitle, track.InstancedFullPath, searchText);
     }
 

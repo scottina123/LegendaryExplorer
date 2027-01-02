@@ -329,8 +329,8 @@ public partial class CurveEditor3D
         HudNodeBadge = $"{(node.IsReply ? "R" : "E")}{node.NodeCount}";
         string speaker = node.IsReply
             ? "Shepard"
-            : !string.IsNullOrWhiteSpace(node.SpeakerTag?.SpeakerName)
-                ? node.SpeakerTag.SpeakerName
+            : !string.IsNullOrWhiteSpace(node.SpeakerTag?.DisplayName)
+                ? node.SpeakerTag.DisplayName
                 : "Owner";
         HudSpeakerText = speaker;
         HudSubtitleText = !string.IsNullOrWhiteSpace(node.Line)

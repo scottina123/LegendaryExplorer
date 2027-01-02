@@ -24,7 +24,7 @@ public partial class WwiseNewDialogueBankDialog : Window
         Title += $" · {game}";
         PresetBox.ItemsSource = WwiseDialogueRoute.NpcTags(this.game, false)
             .Union(WwiseDialogueRoute.NpcTags(this.game, true)).Order(StringComparer.Ordinal).ToArray();
-        WwiseNpcTagPicker.EnableSearch(PresetBox);
+        WwiseNpcTagPicker.EnableSearch(PresetBox, this.game);
         NameBox.Text = "custom_conversation_d";
         NameBox.SelectAll();
         NameBox.Focus();

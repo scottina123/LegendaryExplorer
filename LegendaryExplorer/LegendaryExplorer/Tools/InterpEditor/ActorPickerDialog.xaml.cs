@@ -37,7 +37,8 @@ public partial class ActorPickerDialog : Window
             || a.DisplayText?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
             || a.Export?.ClassName?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
             || a.OwningFileName?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
-            || a.Tag.Instanced?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true);
+            || a.Tag.Instanced?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
+            || a.TagDisplay?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true);
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {

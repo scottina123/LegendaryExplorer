@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.InterpEditor;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
@@ -414,7 +415,7 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
         string poseFilter = track.GetProperty<EnumProperty>("ePoseFilter")?.Value.Instanced ?? "None";
         float startingPoseOffset = track.GetProperty<FloatProperty>("m_fStartPoseOffset")?.Value ?? 0;
         bool useDynamicSets = track.GetProperty<BoolProperty>("m_bUseDynamicAnimSets")?.Value ?? false;
-        string actor = track.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced ?? "None";
+        string actor = ActorTagLookup.FormatTag(track.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced ?? "None", track.FileRef);
         string title = track.GetProperty<StrProperty>("TrackTitle")?.Value ?? track.ObjectName.Instanced;
         return $"{title} | Actor: {actor} | Starting pose: {startingPose} | Pose filter: {poseFilter} | Starting offset: {startingPoseOffset:F2}s | Dynamic sets: {useDynamicSets}";
     }

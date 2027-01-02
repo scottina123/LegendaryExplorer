@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Sound.Wwise;
@@ -54,7 +55,7 @@ public partial class WwiseAddDialogueLineDialog : Window
         npcTag = defaultTag ?? BankTags(ambient).FirstOrDefault() ?? "npc";
         this.eventIds = eventIds;
         InitializeComponent();
-        WwiseNpcTagPicker.EnableSearch(SpeakerTagBox);
+        WwiseNpcTagPicker.EnableSearch(SpeakerTagBox, game, package);
         Title = $"Add Dialogue Line · {game}";
         EffectBox.Items.Add(new ComboBoxItem { Content = "Keep mixer or template effects" });
         WwiseDialogueEffectPicker.AddPresets(EffectBox, game);
@@ -226,7 +227,10 @@ public partial class WwiseAddDialogueLineDialog : Window
             string speaker = route.IsCustom ? "New speaker with inherited settings" : $"Speaker mixer {route.SpeakerId}";
             if (IsShepardLine && Takes == DialogueTakes.Both)
                 speaker += $" / {new WwiseDialogueRoute(game, Ambient, "player_f").SpeakerId}";
-            RoutePreview.Text = $"Root {route.RootId}  →  {speaker}  →  Bank-local mixer";
+            string tagPrefix = !IsShepardLine && ActorTagLookup.TryGetTlkString(SpeakerTag, game, package, out string speakerTlk)
+                ? $"{SpeakerTag} ({speakerTlk})  ·  "
+                : "";
+            RoutePreview.Text = $"{tagPrefix}Root {route.RootId}  →  {speaker}  →  Bank-local mixer";
         }
         catch (ArgumentException ex) { RoutePreview.Text = ex.Message; }
         int tlk = TlkStringRef;

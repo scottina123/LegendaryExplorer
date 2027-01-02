@@ -395,7 +395,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
                             return;
 
-                        string display = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
+                        string display = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved, package: loadedExport.FileRef);
                         Dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
@@ -437,7 +437,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 return;
 
                             string displayText = ConversationOwnerFriendlyNameResolver.FormatBioConversationEntryDisplayText(bioConvExport, resolved);
-                            string ownerSuffix = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
+                            string ownerSuffix = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved, package: bioConvExport.FileRef);
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
                                 if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
@@ -478,7 +478,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
                             return;
 
-                        string display = $"Owner ({resolved})";
+                        string display = ActorTagLookup.FormatOwnerTag(resolved, loadedExport.FileRef, "Owner");
                         Dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
@@ -3498,7 +3498,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     bool resolvedNow = ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(export, out var ownerFriendlyName);
                     needsAsync = !resolvedNow;
-                    ownerDisplayName = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(ownerFriendlyName);
+                    ownerDisplayName = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(ownerFriendlyName, package: export.FileRef);
                 }
                 else
                 {
@@ -3817,6 +3817,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case NameProperty np:
                     editableValue = $"{parsingExport.FileRef.findName(np.Value.Name)}_{np.Value.Number}";
+                    string effectiveNamePropName = parent?.Property is ArrayPropertyBase ? parent.Property.Name.Name : prop.Name.Name;
                     parsedValue = np.Value.Instanced;
                     if (useAssetDatabaseOwnerFriendlyNames
                         && Settings.Global_UseOwnerFriendlyNames
@@ -3827,13 +3828,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             if (!string.IsNullOrWhiteSpace(ownerTag))
                             {
-                                parsedValue = $"Owner ({ownerTag})";
+                                parsedValue = ActorTagLookup.FormatOwnerTag(ownerTag, parsingExport.FileRef, "Owner");
                             }
                         }
                         else if (ownerDisplayContext != null)
                         {
                             pendingOwnerActorNameNode = true;
                         }
+                    }
+                    else if (ActorTagLookup.IsTagPropertyName(effectiveNamePropName))
+                    {
+                        parsedValue = ActorTagLookup.FormatTag(np.Value.Instanced, parsingExport.FileRef);
                     }
                     break;
                 case ByteProperty bp:
@@ -3851,6 +3856,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case StrProperty strp:
                     editableValue = strp.Value;
+                    string effectiveStrPropName = parent?.Property is ArrayPropertyBase ? parent.Property.Name.Name : prop.Name.Name;
+                    if (ActorTagLookup.IsTagPropertyName(effectiveStrPropName)
+                        && ActorTagLookup.TryGetTlkString(strp.Value, parsingExport.FileRef, out string strTagTlk)
+                        && !string.Equals(strTagTlk, strp.Value?.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        parsedValue = strTagTlk;
+                    }
                     break;
                 case StructProperty sp:
                     // CUSTOM UI TEMPLATES GO HERE
@@ -4076,7 +4088,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         var cameraTagProp = parsingExport.Game.IsGame3() ? "nmCameraTag" : "sCameraTag";
                         var cameraTag = sp.GetProp<NameProperty>(cameraTagProp);
-                        parsedValue = cameraTag?.Value.Instanced ?? "";
+                        parsedValue = ActorTagLookup.FormatTag(cameraTag?.Value.Instanced ?? "", parsingExport.FileRef);
                     }
                     else if (sp.StructType == "BioStageCameraCustom")
                     {
@@ -4114,7 +4126,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType == "RvrMultiplexorEntry")
                     {
-                        parsedValue = $"{sp.GetProp<NameProperty>("m_nmTag")?.Value}";
+                        parsedValue = ActorTagLookup.FormatTag(sp.GetProp<NameProperty>("m_nmTag")?.Value.Instanced ?? "", parsingExport.FileRef);
                     }
                     else if (sp.StructType == "BioPropertyInfo")
                     {
@@ -9433,7 +9445,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             nameProperty.Value = newName;
             _editableValue = $"{package.findName(nameProperty.Value.Name)}_{nameProperty.Value.Number}";
-            ParsedValue = nameProperty.Value.Instanced;
+            ParsedValue = FormatNamePropertyParsedValue(nameProperty);
             ResetInlineEditorValues();
             OnPropertyChanged(nameof(EditableValue));
             return true;
@@ -9463,10 +9475,32 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             nameProperty.Value = resolvedName;
             _editableValue = $"{nameIndex}_{resolvedName.Number}";
-            ParsedValue = resolvedName.Instanced;
+            ParsedValue = FormatNamePropertyParsedValue(nameProperty);
             ResetInlineEditorValues();
             OnPropertyChanged(nameof(EditableValue));
             return true;
+        }
+
+        private string FormatNamePropertyParsedValue(NameProperty nameProperty)
+        {
+            string effectivePropName = UPParent?.Property is ArrayPropertyBase ? UPParent.Property.Name.Name : nameProperty.Name.Name;
+            return ActorTagLookup.IsTagPropertyName(effectivePropName) && AttachedExport?.FileRef is { } package
+                ? ActorTagLookup.FormatTag(nameProperty.Value.Instanced, package)
+                : nameProperty.Value.Instanced;
+        }
+
+        private string FormatStrPropertyParsedValue(StrProperty strProperty)
+        {
+            string effectivePropName = UPParent?.Property is ArrayPropertyBase ? UPParent.Property.Name.Name : strProperty.Name.Name;
+            if (ActorTagLookup.IsTagPropertyName(effectivePropName)
+                && AttachedExport?.FileRef is { } package
+                && ActorTagLookup.TryGetTlkString(strProperty.Value, package, out string tlk)
+                && !string.Equals(tlk, strProperty.Value?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return tlk;
+            }
+
+            return "";
         }
 
         public void CancelInlineNameEdit()
@@ -9536,6 +9570,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             if (strProp.Value != value)
                             {
                                 strProp.Value = value;
+                                ParsedValue = FormatStrPropertyParsedValue(strProp);
                                 PropertyUpdated?.Invoke(this, EventArgs.Empty);
                                 HasChanges = true;
                             }
@@ -9543,7 +9578,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         case NameProperty nameProp:
                             if (TryParseInlineNamePropertyValue(value, nameProp, out string normalizedValue))
                             {
-                                ParsedValue = nameProp.Value.Instanced;
+                                ParsedValue = FormatNamePropertyParsedValue(nameProp);
                                 PropertyUpdated?.Invoke(this, EventArgs.Empty);
                                 HasChanges = true;
                                 SetProperty(ref _editableValue, normalizedValue);

@@ -104,7 +104,7 @@ namespace LegendaryExplorer.DialogueEditor
                 link.TgtFireCnd = tgtNode.Node.FiresConditional ? "Conditional" : "Bool";
                 link.TgtCondition = tgtNode.Node.ConditionalOrBool;
                 link.TgtLine = tgtNode.Node.Line;
-                link.TgtSpeaker = tgtNode.Node.SpeakerTag?.SpeakerName ?? "Unknown";
+                link.TgtSpeaker = tgtNode.Node.SpeakerTag?.DisplayName ?? "Unknown";
             }
             else
             {
@@ -151,7 +151,7 @@ namespace LegendaryExplorer.DialogueEditor
                 TgtFireCnd = sourceNode.Node.FiresConditional ? "Conditional" : "Bool",
                 TgtCondition = sourceNode.Node.ConditionalOrBool,
                 TgtLine = sourceNode.Node.Line,
-                TgtSpeaker = sourceNode.Node.SpeakerTag?.SpeakerName ?? "Unknown"
+                TgtSpeaker = sourceNode.Node.SpeakerTag?.DisplayName ?? "Unknown"
             };
         }
 

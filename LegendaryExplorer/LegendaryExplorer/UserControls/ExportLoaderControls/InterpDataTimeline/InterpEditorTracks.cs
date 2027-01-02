@@ -55,8 +55,16 @@ namespace LegendaryExplorer.Tools.InterpEditor
         private string _groupName;
         public string GroupName {
             get => _groupName;
-            set => SetProperty(ref _groupName, value);
+            set
+            {
+                if (SetProperty(ref _groupName, value))
+                {
+                    OnPropertyChanged(nameof(DisplayGroupName));
+                }
+            }
         }
+
+        public string DisplayGroupName => ActorTagLookup.FormatTag(GroupName, Export?.FileRef);
 
         public Color GroupColor { get; set; } = Color.FromArgb(0, 0, 0, 0);
 
@@ -353,55 +361,72 @@ namespace LegendaryExplorer.Tools.InterpEditor
         public void RefreshTrackTitle()
         {
             TrackTitle = Export.GetProperty<StrProperty>("TrackTitle")?.Value ?? Export.ObjectName.Instanced;
-            ResolveOwnerInTrackTitle();
+            ResolveActorTagInTrackTitle();
         }
 
         /// <summary>
-        /// If the track title contains "Owner" from the m_nmFindActor property,
-        /// resolve it to the friendly name asynchronously.
+        /// Appends the resolved TLK display name (and resolved Owner tag when enabled) to actor tags in the track title.
         /// </summary>
-        private void ResolveOwnerInTrackTitle()
+        private void ResolveActorTagInTrackTitle()
         {
-            if (!Settings.Global_UseOwnerFriendlyNames || TrackTitle == null || !TrackTitle.Contains("Owner"))
+            if (string.IsNullOrWhiteSpace(TrackTitle))
                 return;
 
             var findActor = Export.GetProperty<NameProperty>("m_nmSFXFindActor")
                          ?? Export.GetProperty<NameProperty>("m_nmFindActor");
-            if (findActor == null || findActor.Value.Instanced != "Owner")
+            if (findActor == null || findActor.Value.Name == "None")
                 return;
 
-            if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(Export, out var cachedOwnerTag))
+            string actorTag = findActor.Value.Instanced;
+            if (actorTag == "Owner")
             {
-                if (!string.IsNullOrEmpty(cachedOwnerTag))
-                {
-                    TrackTitle = TrackTitle.Replace("Owner", $"Owner ({cachedOwnerTag})");
-                }
-            }
-            else
-            {
-                var capturedExport = Export;
-                _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(capturedExport)
-                    .ContinueWith(task =>
-                    {
-                        if (task.IsFaulted || task.IsCanceled)
-                            return;
+                if (!Settings.Global_UseOwnerFriendlyNames || !TrackTitle.Contains("Owner", StringComparison.Ordinal))
+                    return;
 
-                        var resolved = task.Result;
-                        if (!string.IsNullOrEmpty(resolved) && Settings.Global_UseOwnerFriendlyNames)
+                if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(Export, out var cachedOwnerTag))
+                {
+                    if (!string.IsNullOrEmpty(cachedOwnerTag))
+                    {
+                        TrackTitle = TrackTitle.Replace("Owner", ActorTagLookup.FormatOwnerTag(cachedOwnerTag, Export.FileRef, "Owner"));
+                    }
+                }
+                else
+                {
+                    var capturedExport = Export;
+                    _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(capturedExport)
+                        .ContinueWith(task =>
                         {
-                            var resolvedName = $"Owner ({resolved})";
-                            Application.Current?.Dispatcher?.BeginInvoke(() =>
+                            if (task.IsFaulted || task.IsCanceled)
+                                return;
+
+                            var resolved = task.Result;
+                            if (!string.IsNullOrEmpty(resolved) && Settings.Global_UseOwnerFriendlyNames)
                             {
-                                if (Settings.Global_UseOwnerFriendlyNames &&
-                                    TrackTitle != null &&
-                                    TrackTitle.Contains("Owner", StringComparison.Ordinal) &&
-                                    !TrackTitle.Contains("Owner (", StringComparison.Ordinal))
+                                var resolvedName = ActorTagLookup.FormatOwnerTag(resolved, capturedExport.FileRef, "Owner");
+                                Application.Current?.Dispatcher?.BeginInvoke(() =>
                                 {
-                                    TrackTitle = TrackTitle.Replace("Owner", resolvedName);
-                                }
-                            }, DispatcherPriority.Background);
-                        }
-                    }, TaskScheduler.Default);
+                                    if (Settings.Global_UseOwnerFriendlyNames &&
+                                        TrackTitle != null &&
+                                        TrackTitle.Contains("Owner", StringComparison.Ordinal) &&
+                                        !TrackTitle.Contains("Owner (", StringComparison.Ordinal))
+                                    {
+                                        TrackTitle = TrackTitle.Replace("Owner", resolvedName);
+                                    }
+                                }, DispatcherPriority.Background);
+                            }
+                        }, TaskScheduler.Default);
+                }
+                return;
+            }
+
+            string formattedTag = ActorTagLookup.FormatTag(actorTag, Export.FileRef);
+            if (!string.Equals(formattedTag, actorTag, StringComparison.Ordinal))
+            {
+                int idx = TrackTitle.IndexOf(actorTag, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0 && !TrackTitle.Contains(formattedTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    TrackTitle = string.Concat(TrackTitle.AsSpan(0, idx), formattedTag, TrackTitle.AsSpan(idx + actorTag.Length));
+                }
             }
         }
 

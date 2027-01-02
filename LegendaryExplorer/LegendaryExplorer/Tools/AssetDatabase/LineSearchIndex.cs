@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
+using LegendaryExplorer.Misc;
+using LegendaryExplorerCore.Packages;
 
 namespace LegendaryExplorer.Tools.AssetDatabase;
 
@@ -24,7 +26,7 @@ internal sealed class LineSearchIndex
 
     public static LineSearchIndex Build(SourceLine[] lines, AssetDatabaseWindow.FileDirPair[] files,
         IReadOnlyDictionary<string, SourceConversation> conversations, IReadOnlyDictionary<int, TlkUsage[]> usages,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, MEGame game = MEGame.Unknown)
     {
         var entries = new Entry[lines.Length];
         var comparer = StringComparer.CurrentCultureIgnoreCase;
@@ -70,8 +72,12 @@ internal sealed class LineSearchIndex
                 locationText = JoinValues(usageFiles.Select(file => file.Directory), comparer);
             }
 
+            string speakerDisplay = hasOwner
+                ? ActorTagLookup.FormatOwnerTag(owner, game, ownerLabel: line.Speaker)
+                : ActorTagLookup.FormatTag(line.Speaker, game);
+
             entries[i] = new Entry(line,
-                hasOwner ? $"{line.Speaker} ({owner})" : line.Speaker,
+                speakerDisplay,
                 hasOwner ? owner : line.Speaker, line.StringRef.ToString(CultureInfo.CurrentCulture),
                 fileText,
                 locationText);

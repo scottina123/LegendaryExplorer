@@ -739,7 +739,7 @@ namespace LegendaryExplorer.SharedUI
                                         {
                                             if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
                                             {
-                                                string ownerLine = $"owner ({ownerFriendlyName})";
+                                                string ownerLine = ActorTagLookup.FormatOwnerTag(ownerFriendlyName, ee.FileRef);
                                                 _subtext = string.IsNullOrEmpty(_subtext) ? ownerLine : $"{_subtext}\n{ownerLine}";
                                             }
                                         }
@@ -756,6 +756,7 @@ namespace LegendaryExplorer.SharedUI
                                                     var resolved = task.Result;
                                                     if (!string.IsNullOrWhiteSpace(resolved) && Settings.Global_UseOwnerFriendlyNames)
                                                     {
+                                                        string ownerLine = ActorTagLookup.FormatOwnerTag(resolved, capturedExport.FileRef);
                                                         Application.Current?.Dispatcher?.BeginInvoke(() =>
                                                         {
                                                             if (Settings.Global_UseOwnerFriendlyNames &&
@@ -763,7 +764,6 @@ namespace LegendaryExplorer.SharedUI
                                                                 _subTextVersion == capturedSubTextVersion &&
                                                                 (_subtext == null || !_subtext.Contains("owner (", StringComparison.Ordinal)))
                                                             {
-                                                                string ownerLine = $"owner ({resolved})";
                                                                 _subtext = string.IsNullOrEmpty(_subtext) ? ownerLine : $"{_subtext}\n{ownerLine}";
                                                                 OnPropertyChanged(nameof(SubText));
                                                             }
@@ -798,13 +798,13 @@ namespace LegendaryExplorer.SharedUI
                             if (findActor != null && findActor.Value.Name != "None")
                             {
                                 string actorName = findActor.Value.Instanced;
-                                if (actorName == "Owner" && Settings.Global_UseOwnerFriendlyNames)
+                                if (string.Equals(actorName, "Owner", StringComparison.OrdinalIgnoreCase) && Settings.Global_UseOwnerFriendlyNames)
                                 {
                                     if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(ee, out var cachedOwnerTag))
                                     {
                                         if (!string.IsNullOrEmpty(cachedOwnerTag))
                                         {
-                                            actorName = $"Owner ({cachedOwnerTag})";
+                                            actorName = ActorTagLookup.FormatOwnerTag(cachedOwnerTag, ee.FileRef, actorName);
                                         }
                                     }
                                     else
@@ -812,6 +812,7 @@ namespace LegendaryExplorer.SharedUI
                                         // Resolve in background (deduplicated) and surgically update the subtext
                                         // without re-computing the entire subtext (avoids layout thrashing)
                                         var capturedExport = ee;
+                                        string capturedActorName = actorName;
                                         int capturedSubTextVersion = _subTextVersion;
                                         _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(capturedExport)
                                             .ContinueWith(task =>
@@ -822,7 +823,7 @@ namespace LegendaryExplorer.SharedUI
                                                 var resolved = task.Result;
                                                 if (!string.IsNullOrEmpty(resolved) && Settings.Global_UseOwnerFriendlyNames)
                                                 {
-                                                    var resolvedName = $"Owner ({resolved})";
+                                                    var resolvedName = ActorTagLookup.FormatOwnerTag(resolved, capturedExport.FileRef, capturedActorName);
                                                     Application.Current?.Dispatcher?.BeginInvoke(() =>
                                                     {
                                                         // Only update if subtext still starts with unresolved "Owner"
@@ -830,16 +831,20 @@ namespace LegendaryExplorer.SharedUI
                                                             ReferenceEquals(Entry, capturedExport) &&
                                                             _subTextVersion == capturedSubTextVersion &&
                                                             _subtext != null &&
-                                                            _subtext.StartsWith("Owner", StringComparison.Ordinal) &&
-                                                            !_subtext.StartsWith("Owner (", StringComparison.Ordinal))
+                                                            _subtext.StartsWith(capturedActorName, StringComparison.OrdinalIgnoreCase) &&
+                                                            !_subtext.StartsWith($"{capturedActorName} (", StringComparison.OrdinalIgnoreCase))
                                                         {
-                                                            _subtext = resolvedName + _subtext.Substring("Owner".Length);
+                                                            _subtext = resolvedName + _subtext.Substring(capturedActorName.Length);
                                                             OnPropertyChanged(nameof(SubText));
                                                         }
                                                     }, DispatcherPriority.Background);
                                                 }
                                             }, TaskScheduler.Default);
                                     }
+                                }
+                                else
+                                {
+                                    actorName = ActorTagLookup.FormatTag(actorName, ee.FileRef);
                                 }
 
                                 _subtext = _subtext != null
@@ -850,9 +855,10 @@ namespace LegendaryExplorer.SharedUI
                             var groupName = props.GetProp<NameProperty>("GroupName");
                             if (groupName != null && groupName.Value.Name != "None")
                             {
+                                string formattedGroupName = ActorTagLookup.FormatTag(groupName.Value.Instanced, ee.FileRef);
                                 _subtext = _subtext != null
-                                    ? _subtext + "\n" + groupName.Value.Instanced
-                                    : groupName.Value.Instanced;
+                                    ? _subtext + "\n" + formattedGroupName
+                                    : formattedGroupName;
                             }
 
                             if (_subtext == null && ee.IsA("SequenceObject"))
@@ -860,9 +866,21 @@ namespace LegendaryExplorer.SharedUI
                                 _subtext = SequenceLabelService.GetUnifiedSubtitle(ee);
                                 if (_subtext == null)
                                 {
-                                    _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
-                                    if (_subtext == ee.ObjectName.Instanced)
-                                        _subtext = null; // Don't display it if it's the same.
+                                    string findByTag = props.GetProp<NameProperty>("m_sObjectTagToFind")?.Value.Instanced
+                                                       ?? props.GetProp<StrProperty>("m_sObjectTagToFind")?.Value
+                                                       ?? props.GetProp<NameProperty>("m_sActorTagToFind")?.Value.Instanced
+                                                       ?? props.GetProp<StrProperty>("m_sActorTagToFind")?.Value;
+                                    if (!string.IsNullOrWhiteSpace(findByTag)
+                                        && !string.Equals(findByTag, "None", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        _subtext = ActorTagLookup.FormatTag(findByTag, ee.FileRef);
+                                    }
+                                    else
+                                    {
+                                        _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
+                                        if (_subtext == ee.ObjectName.Instanced)
+                                            _subtext = null; // Don't display it if it's the same.
+                                    }
                                 }
                             }
 
@@ -872,9 +890,11 @@ namespace LegendaryExplorer.SharedUI
                             }
 
                             NameProperty tag = props.GetProp<NameProperty>("Tag");
+                            bool resolvedTagTlk = false;
                             if (tag != null && tag.Value.Name != "None" && tag.Value.Name != Entry.ObjectName)
                             {
-                                _subtext = tag.Value.Instanced;
+                                resolvedTagTlk = ActorTagLookup.TryGetTlkString(tag.Value.Instanced, ee.FileRef, out _);
+                                _subtext = ActorTagLookup.FormatTag(tag.Value.Instanced, ee.FileRef);
                             }
 
                             // Emitter actor names are generally just numbered placeholders. Show the actual
@@ -902,7 +922,20 @@ namespace LegendaryExplorer.SharedUI
                                 }
                             }
 
-                            if (className is "SFXPointOfInterest" or "SFXStuntActor" or "SFXSimpleUseModule"
+                            ExportEntry persistentArchetype = ee.ParentName == "PersistentLevel"
+                                && className is "SFXStuntActor" or "BioStage"
+                                ? ee.Archetype as ExportEntry
+                                : null;
+                            NameProperty inheritedTag = persistentArchetype != null && (tag == null || tag.Value.Name == "None")
+                                ? persistentArchetype.GetProperty<NameProperty>("Tag", DefaultsLookupCache)
+                                : null;
+                            if (!resolvedTagTlk && inheritedTag != null && inheritedTag.Value.Name != "None")
+                            {
+                                resolvedTagTlk = ActorTagLookup.TryGetTlkString(inheritedTag.Value.Instanced, ee.FileRef, out _);
+                            }
+
+                            if (!resolvedTagTlk
+                                && className is "SFXPointOfInterest" or "SFXStuntActor" or "SFXSimpleUseModule"
                                 && ResolveUseModuleGameName(ee, props) is { } gameName)
                             {
                                 _subtext = _subtext != null
@@ -910,17 +943,12 @@ namespace LegendaryExplorer.SharedUI
                                     : gameName;
                             }
 
-                            if (ee.ParentName == "PersistentLevel"
-                                && className is "SFXStuntActor" or "BioStage"
-                                && ee.Archetype is ExportEntry archetype)
+                            if (persistentArchetype != null)
                             {
-                                string archetypeSubtext = archetype.ObjectName.Instanced;
-                                var inheritedTag = tag == null || tag.Value.Name == "None"
-                                    ? archetype.GetProperty<NameProperty>("Tag", DefaultsLookupCache)
-                                    : null;
+                                string archetypeSubtext = persistentArchetype.ObjectName.Instanced;
                                 if (inheritedTag != null && inheritedTag.Value.Name != "None")
                                 {
-                                    archetypeSubtext += $"\nInherited: {inheritedTag.Value.Instanced}";
+                                    archetypeSubtext += $"\nInherited: {ActorTagLookup.FormatTag(inheritedTag.Value.Instanced, ee.FileRef)}";
                                 }
 
                                 _subtext = _subtext != null

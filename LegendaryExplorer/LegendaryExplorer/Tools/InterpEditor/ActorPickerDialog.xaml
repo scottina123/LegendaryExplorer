@@ -38,7 +38,7 @@
                 <DataGridTextColumn Header="Name"  Binding="{Binding DisplayText}" Width="*"/>
                 <DataGridTextColumn Header="Class" Binding="{Binding Export.ClassName}" Width="*"/>
                 <DataGridTextColumn Header="File"  Binding="{Binding OwningFileName}" Width="*"/>
-                <DataGridTextColumn Header="Tag"   Binding="{Binding Tag.Name}" Width="*"/>
+                <DataGridTextColumn Header="Tag"   Binding="{Binding TagDisplay}" Width="*"/>
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

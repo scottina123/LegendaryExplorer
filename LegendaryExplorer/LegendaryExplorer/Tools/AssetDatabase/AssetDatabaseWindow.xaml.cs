@@ -1266,7 +1266,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             get => _currentConvo;
             set => SetProperty(ref _currentConvo, value);
         }
-        public ObservableCollectionExtended<string> SpeakerList { get; } = new();
+        public sealed record SpeakerFilterItem(string Tag, string Display)
+        {
+            public override string ToString() => Display;
+        }
+
+        public ObservableCollectionExtended<SpeakerFilterItem> SpeakerList { get; } = new();
         public ObservableCollectionExtended<string> AllGamesScanProgress { get; } = new();
         private bool _isGettingTLKs;
         public bool IsGettingTLKs
@@ -2544,32 +2549,26 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public string GetSpeakerDisplay(ConvoLine line)
         {
-            if (line == null || !string.Equals(line.Speaker, "Owner", StringComparison.OrdinalIgnoreCase))
+            if (line == null)
             {
-                return line?.Speaker;
+                return null;
             }
 
-            var ownerName = GetConversationOwnerFriendlyName(line);
-            if (string.IsNullOrWhiteSpace(ownerName))
+            if (string.Equals(line.Speaker, "Owner", StringComparison.OrdinalIgnoreCase))
             {
-                return line.Speaker;
+                var ownerName = GetConversationOwnerFriendlyName(line);
+                if (string.IsNullOrWhiteSpace(ownerName))
+                {
+                    return line.Speaker;
+                }
+
+                return ActorTagLookup.FormatOwnerTag(ownerName, CurrentGame, ownerLabel: line.Speaker);
             }
 
-            return $"{line.Speaker} ({ownerName})";
+            return ActorTagLookup.FormatTag(line.Speaker, CurrentGame);
         }
 
-        private string GetSpeakerDisplayForSearch(ConvoLine line)
-        {
-            if (line == null || !string.Equals(line.Speaker, "Owner", StringComparison.OrdinalIgnoreCase))
-            {
-                return line?.Speaker;
-            }
-
-            var ownerName = GetConversationOwnerFriendlyName(line);
-            return string.IsNullOrWhiteSpace(ownerName)
-                ? line.Speaker
-                : $"{line.Speaker} ({ownerName})";
-        }
+        private string GetSpeakerDisplayForSearch(ConvoLine line) => GetSpeakerDisplay(line);
 
         private string GetSpeakerFilterValue(ConvoLine line)
         {
@@ -2593,9 +2592,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 : conversation.OwnerFriendlyName;
         }
 
+        private string GetSelectedSpeakerFilterTag() =>
+            cmbbx_filterSpkrs?.SelectedItem switch
+            {
+                SpeakerFilterItem item => item.Tag,
+                string raw => raw,
+                _ => null
+            };
+
         private void RefreshSpeakerList()
         {
-            var selectedSpeaker = cmbbx_filterSpkrs?.SelectedItem as string;
+            string selectedSpeaker = GetSelectedSpeakerFilterTag();
+            MEGame game = CurrentGame;
             var speakers = CurrentDataBase.Lines
                 .SelectMany(line =>
                 {
@@ -2612,13 +2620,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 .Where(speaker => !string.IsNullOrWhiteSpace(speaker))
                 .Distinct(StringComparer.CurrentCultureIgnoreCase)
                 .OrderBy(speaker => speaker, StringComparer.CurrentCultureIgnoreCase)
+                .Select(speaker => new SpeakerFilterItem(speaker, ActorTagLookup.FormatTag(speaker, game)))
                 .ToList();
 
             SpeakerList.ReplaceAll(speakers);
 
-            if (!string.IsNullOrWhiteSpace(selectedSpeaker) && speakers.Contains(selectedSpeaker, StringComparer.CurrentCultureIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(selectedSpeaker))
             {
-                cmbbx_filterSpkrs.SelectedItem = speakers.First(s => string.Equals(s, selectedSpeaker, StringComparison.CurrentCultureIgnoreCase));
+                SpeakerFilterItem match = speakers.FirstOrDefault(s => string.Equals(s.Tag, selectedSpeaker, StringComparison.CurrentCultureIgnoreCase));
+                if (match is not null)
+                {
+                    cmbbx_filterSpkrs.SelectedItem = match;
+                }
             }
         }
 
@@ -2677,8 +2690,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 pair => new LineSearchIndex.SourceConversation(pair.Value.ConvFile.FileKey, pair.Value.OwnerFriendlyName),
                 StringComparer.OrdinalIgnoreCase);
             var usages = _tlkUsageLookup.ToDictionary(pair => pair.Key, pair => pair.Value.Usages.ToArray());
+            MEGame game = CurrentGame;
             CancellationToken token = _lineSearchIndexCancellation.Token;
-            return _lineSearchIndexTask = Task.Run(() => LineSearchIndex.Build(lines, files, conversations, usages, token), token);
+            return _lineSearchIndexTask = Task.Run(() => LineSearchIndex.Build(lines, files, conversations, usages, token, game), token);
         }
 
         private async Task FilterLinesAsync()
@@ -2691,7 +2705,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CancellationToken token = cancellation.Token;
             string text = LineSearchText;
             string column = SelectedLineSearchColumn;
-            string speaker = cmbbx_filterSpkrs.SelectedItem as string;
+            string speaker = GetSelectedSpeakerFilterTag();
             IsLineSearchRunning = true;
             try
             {
@@ -7130,7 +7144,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question) == MessageBoxResult.Yes;
 
-            string combinedLabel = cmbbx_filterSpkrs.SelectedItem as string;
+            string combinedLabel = GetSelectedSpeakerFilterTag();
             if (string.IsNullOrWhiteSpace(combinedLabel))
             {
                 var distinctSpeakers = visibleLines
@@ -9938,7 +9952,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             if (obj is TagRecord tagRecord)
             {
-                return string.IsNullOrWhiteSpace(FilterText) || ContainsText(tagRecord.Tag, FilterText);
+                return string.IsNullOrWhiteSpace(FilterText)
+                    || ContainsText(tagRecord.Tag, FilterText)
+                    || (ActorTagLookup.TryGetTlkString(tagRecord.Tag, CurrentGame, out string tagTlk)
+                        && ContainsText(tagTlk, FilterText));
             }
 
             if (obj is not ActorRecord actorRecord)
@@ -9973,6 +9990,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             if (ContainsText(actorRecord.Tag, FilterText))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(actorRecord.Tag)
+                && ActorTagLookup.TryGetTlkString(actorRecord.Tag, CurrentGame, out string actorTagTlk)
+                && ContainsText(actorTagTlk, FilterText))
             {
                 return true;
             }
@@ -11284,6 +11308,43 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             return null;
         }
+    }
+
+    public class TagDisplayConverter : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values is null || values.Length == 0 || values[0] is not string tag || string.IsNullOrWhiteSpace(tag))
+            {
+                return string.Empty;
+            }
+
+            MEGame game = values.Length > 1 && values[1] is MEGame parsedGame ? parsedGame : MEGame.Unknown;
+            return ActorTagLookup.FormatTag(tag, game);
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => null;
+    }
+
+    public class ActorOrTagListDisplayConverter : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values is null || values.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            MEGame game = values.Length > 1 && values[1] is MEGame parsedGame ? parsedGame : MEGame.Unknown;
+            return values[0] switch
+            {
+                TagRecord tagRecord => ActorTagLookup.FormatTag(tagRecord.Tag, game),
+                ActorRecord actorRecord => actorRecord.SearchDisplayName,
+                _ => string.Empty
+            };
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => null;
     }
 
     public class ConvoLineFileConverter : IMultiValueConverter

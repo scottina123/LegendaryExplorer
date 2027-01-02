@@ -79,8 +79,13 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
         Editor.RenderContext.Registry.Bind(Id, export);
     }
 
-    /// <summary>The label for an actor named <paramref name="name"/>: with its Tag, unless that's the class name (the default), or it has none (a member's copy)</summary>
-    private string Label(string name) => Tag == NameReference.None || Tag.Name.CaseInsensitiveEquals(actorClass?.ObjectName.Name ?? "Class") ? name : $"{name} ({Tag})";
+    /// <summary>The label for an actor named <paramref name="name"/>: with its Tag (and linked TLK string when available), unless that's the class name (the default), or it has none (a member's copy)</summary>
+    private string Label(string name) => Tag == NameReference.None || Tag.Name.CaseInsensitiveEquals(actorClass?.ObjectName.Name ?? "Class")
+        ? name
+        : $"{name} ({ActorTagLookup.FormatTagInline(Tag.Instanced, pcc)})";
+
+    /// <summary>Display string for the actor's Tag with its linked TLK string when available.</summary>
+    public string TagDisplay => Tag == NameReference.None ? string.Empty : ActorTagLookup.FormatTag(Tag.Instanced, pcc);
 
     /// <summary>A committed draft is labelled by the name its export was given</summary>
     private protected void OnCommittedAsNew()
@@ -873,8 +878,8 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
         this.actorClass = actorClass;
         Id = id;
         Properties = props;
-        DisplayText = Label(name);
         LoadFromProperties();
+        DisplayText = Label(name);
         UpdateLocalToWorld();
         _cleanSnapshot = SnapshotTransform();
     }

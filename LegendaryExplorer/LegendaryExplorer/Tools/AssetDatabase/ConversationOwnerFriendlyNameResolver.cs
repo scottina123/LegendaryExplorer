@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Packages;
@@ -69,11 +70,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return true;
             }
 
-            return ConversationOwnerTagResolver.TryGetOwnerTagForConversation(
+            bool resolved = ConversationOwnerTagResolver.TryGetOwnerTagForConversation(
                 package,
                 conversationName,
                 allowSiblingFileScan: false,
                 out ownerFriendlyName);
+            if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
+            {
+                return true;
+            }
+
+            if (AssetDBCache.TryGetCachedConversationOwner(package.Game, conversationName, out string dbOwner))
+            {
+                ownerFriendlyName = dbOwner;
+                return true;
+            }
+
+            if (resolved && !AssetDBCache.HasCachedDatabase(package.Game) && AssetDBCache.HasDatabaseFileOnDisk(package.Game))
+            {
+                return false;
+            }
+
+            return resolved;
         }
 
         /// <summary>
@@ -107,10 +125,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return true;
             }
 
-            return ConversationOwnerTagResolver.TryGetOwnerTagForExport(
+            bool resolved = ConversationOwnerTagResolver.TryGetOwnerTagForExport(
                 export,
                 allowSiblingFileScan: false,
                 out ownerFriendlyName);
+            if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
+            {
+                return true;
+            }
+
+            if (TryFindEnclosingConversationName(export, out string convName))
+            {
+                if (AssetDBCache.TryGetCachedConversationOwner(export.FileRef.Game, convName, out string dbOwner))
+                {
+                    ownerFriendlyName = dbOwner;
+                    return true;
+                }
+
+                if (resolved && !AssetDBCache.HasCachedDatabase(export.FileRef.Game) && AssetDBCache.HasDatabaseFileOnDisk(export.FileRef.Game))
+                {
+                    return false;
+                }
+            }
+
+            return resolved;
         }
 
         /// <summary>
@@ -138,7 +176,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string key = $"CONV|{package.FilePath}|{conversationName}";
-            return RunDeduplicatedAsync(key, () =>
+            return RunDeduplicatedAsync(key, async () =>
             {
                 if (!Settings.Global_UseOwnerFriendlyNames)
                 {
@@ -150,7 +188,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     conversationName,
                     allowSiblingFileScan: true,
                     out var resolved);
-                return resolved;
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    return resolved;
+                }
+
+                return await AssetDBCache.GetConversationOwnerAsync(package.Game, conversationName).ConfigureAwait(false);
             }, cancellationToken);
         }
 
@@ -200,7 +243,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string key = $"EXP|{export.FileRef.FilePath}|{export.UIndex}";
-            return RunDeduplicatedAsync(key, () =>
+            return RunDeduplicatedAsync(key, async () =>
             {
                 if (!Settings.Global_UseOwnerFriendlyNames)
                 {
@@ -211,14 +254,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     export,
                     allowSiblingFileScan: true,
                     out var resolved);
-                return resolved;
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    return resolved;
+                }
+
+                if (TryFindEnclosingConversationName(export, out string convName))
+                {
+                    return await AssetDBCache.GetConversationOwnerAsync(export.FileRef.Game, convName).ConfigureAwait(false);
+                }
+
+                return null;
             }, cancellationToken);
         }
 
-        public static string FormatOwnerDisplayName(string ownerFriendlyName, string ownerName = "owner")
+        public static string FormatOwnerDisplayName(string ownerFriendlyName, string ownerName = "owner", IMEPackage package = null)
         {
-            return string.IsNullOrWhiteSpace(ownerFriendlyName)
-                ? ownerName
+            if (string.IsNullOrWhiteSpace(ownerFriendlyName))
+            {
+                return ownerName;
+            }
+
+            return package is not null
+                ? ActorTagLookup.FormatOwnerTag(ownerFriendlyName, package, ownerName)
                 : $"{ownerName} ({ownerFriendlyName})";
         }
 
@@ -230,7 +288,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             TryGetConversationOwnerFriendlyName(conversationExport, out var ownerFriendlyName);
-            return FormatOwnerDisplayName(ownerFriendlyName, ownerName);
+            return FormatOwnerDisplayName(ownerFriendlyName, ownerName, conversationExport.FileRef);
         }
 
         public static string GetConversationSpeakerDisplay(
@@ -247,14 +305,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return speakerIndex switch
             {
                 -3 => "None",
-                -2 => "player",
+                -2 => ActorTagLookup.FormatTag("player", conversationExport.FileRef),
                 -1 => cachedOwnerDisplayName ?? GetConversationOwnerDisplayName(conversationExport),
-                >= 0 => cachedSpeakers != null
-                    ? (speakerIndex < cachedSpeakers.Count ? cachedSpeakers[speakerIndex] : null)
-                    : GetSpeakerName(conversationExport, speakerIndex),
+                >= 0 => FormatSpeakerTag(
+                    cachedSpeakers != null
+                        ? (speakerIndex < cachedSpeakers.Count ? cachedSpeakers[speakerIndex] : null)
+                        : GetSpeakerName(conversationExport, speakerIndex),
+                    conversationExport.FileRef),
                 _ => null
             };
         }
+
+        private static string FormatSpeakerTag(string speakerTag, IMEPackage package) =>
+            string.IsNullOrWhiteSpace(speakerTag) ? speakerTag : ActorTagLookup.FormatTag(speakerTag, package);
 
         /// <summary>
         /// Extracts speaker names once from already-parsed BioConversation properties to avoid
@@ -316,7 +379,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 needsAsyncResolution = !resolvedNow;
                 if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
                 {
-                    return $"{conversationExport.InstancedFullPath} [owner ({ownerFriendlyName})]";
+                    return $"{conversationExport.InstancedFullPath} [{FormatOwnerDisplayName(ownerFriendlyName, package: conversationExport.FileRef)}]";
                 }
             }
 
@@ -331,11 +394,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return !string.IsNullOrWhiteSpace(ownerFriendlyName)
-                ? $"{conversationExport.InstancedFullPath} [owner ({ownerFriendlyName})]"
+                ? $"{conversationExport.InstancedFullPath} [{FormatOwnerDisplayName(ownerFriendlyName, package: conversationExport.FileRef)}]"
                 : conversationExport.InstancedFullPath;
         }
 
-        private static Task<string> RunDeduplicatedAsync(string key, Func<string> work, CancellationToken cancellationToken)
+        private static Task<string> RunDeduplicatedAsync(string key, Func<Task<string>> work, CancellationToken cancellationToken)
         {
             Task<string> sharedTask;
             lock (InFlightLock)
@@ -343,11 +406,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 if (!InFlightResolutions.TryGetValue(key, out sharedTask))
                 {
                     Task<string> createdTask = null;
-                    createdTask = Task.Run(() =>
+                    createdTask = Task.Run(async () =>
                     {
                         try
                         {
-                            return work();
+                            return await work().ConfigureAwait(false);
                         }
                         finally
                         {
@@ -371,6 +434,51 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return WaitWithCancellationAsync(sharedTask, cancellationToken);
+        }
+
+        private static bool TryFindEnclosingConversationName(ExportEntry export, out string conversationName)
+        {
+            conversationName = null;
+            if (export?.FileRef is not { } pcc)
+            {
+                return false;
+            }
+
+            if (export.ClassName == "BioConversation")
+            {
+                conversationName = export.ObjectName.Instanced;
+                return !string.IsNullOrWhiteSpace(conversationName);
+            }
+
+            // Walk up to find a sibling BioConversation under an enclosing Package (e.g. cermir_miranda_m_D -> cermir_miranda_m_dlg).
+            int guard = 0;
+            for (IEntry current = export.Parent; current != null && guard++ < 64; current = current.Parent)
+            {
+                if (current.ClassName == "Package")
+                {
+                    string matched = null;
+                    int count = 0;
+                    foreach (ExportEntry exp in pcc.Exports)
+                    {
+                        if (exp.idxLink == current.UIndex && exp.ClassName == "BioConversation")
+                        {
+                            matched = exp.ObjectName.Instanced;
+                            if (++count > 1)
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (count == 1 && !string.IsNullOrWhiteSpace(matched))
+                    {
+                        conversationName = matched;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static async Task<string> WaitWithCancellationAsync(Task<string> task, CancellationToken cancellationToken)

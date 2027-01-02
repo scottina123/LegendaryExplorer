@@ -24,12 +24,14 @@ namespace LegendaryExplorerCore.Tests
             var upperNoData = new SpeakerExtended(-1, "owner") { FriendlyName = "No Data" };
             var lowerNoData = new SpeakerExtended(-1, "owner") { FriendlyName = "No data" };
             var resolved = new SpeakerExtended(-1, "owner") { FriendlyName = "hench_liara" };
-            var regularSpeaker = new SpeakerExtended(0, "hench_garrus") { FriendlyName = "Garrus" };
+            var regularSpeaker = new SpeakerExtended(0, "hench_garrus") { FriendlyName = "\"Garrus\"" };
+            var identicalSpeaker = new SpeakerExtended(1, "EDI") { FriendlyName = "\"EDI\"" };
 
             Assert.AreEqual("owner", upperNoData.DisplayName);
             Assert.AreEqual("owner", lowerNoData.DisplayName);
             Assert.AreEqual("owner (hench_liara)", resolved.DisplayName);
-            Assert.AreEqual("hench_garrus", regularSpeaker.DisplayName);
+            Assert.AreEqual("hench_garrus (Garrus)", regularSpeaker.DisplayName);
+            Assert.AreEqual("EDI", identicalSpeaker.DisplayName);
         }
 
         [TestMethod]

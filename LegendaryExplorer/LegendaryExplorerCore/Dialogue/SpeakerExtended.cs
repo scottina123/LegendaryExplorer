@@ -22,16 +22,30 @@ namespace LegendaryExplorerCore.Dialogue
         }
 
         /// <summary>
-        /// Gets a display-friendly name for this speaker, appending the resolved FriendlyName in parentheses
-        /// for built-in speakers (owner/player) when available.
+        /// Gets a display-friendly name for this speaker, appending the resolved <see cref="FriendlyName"/> in parentheses
+        /// when available and distinct from <see cref="SpeakerName"/>.
         /// </summary>
         public string DisplayName
         {
             get
             {
-                if (SpeakerID == -1 && !string.IsNullOrEmpty(FriendlyName) && !string.Equals(FriendlyName, "No data", StringComparison.OrdinalIgnoreCase))
-                    return $"{SpeakerName} ({FriendlyName})";
-                return SpeakerName;
+                if (string.IsNullOrWhiteSpace(FriendlyName))
+                    return SpeakerName;
+
+                string trimmed = FriendlyName.Trim();
+                if (string.Equals(trimmed, "No data", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "UDK String Refs Not Supported", StringComparison.OrdinalIgnoreCase))
+                    return SpeakerName;
+
+                if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
+                    trimmed = trimmed[1..^1].Trim();
+
+                if (string.IsNullOrWhiteSpace(trimmed)
+                    || string.Equals(trimmed, "No data", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, SpeakerName, StringComparison.OrdinalIgnoreCase))
+                    return SpeakerName;
+
+                return $"{SpeakerName} ({trimmed})";
             }
         }
 

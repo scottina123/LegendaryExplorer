@@ -144,7 +144,9 @@ public class LineVirtualizationTests
         Assert.IsNotNull(speakerFilter);
         Assert.IsFalse(speakerFilter.IsReadOnly, "The AssetDatabase speaker filter should allow typing without expanding first.");
 
-        var speakers = Enumerable.Range(0, 2500).Select(index => $"Speaker {index}").ToList();
+        var speakers = Enumerable.Range(0, 2500)
+            .Select(index => new AssetDatabaseWindow.SpeakerFilterItem($"Speaker {index}", $"Speaker {index}"))
+            .ToList();
         window.SpeakerList.ReplaceAll(speakers);
         Flush(window);
 
@@ -171,8 +173,8 @@ public class LineVirtualizationTests
         editableTextBox.Text = "Speaker 7";
         Flush(window);
         Assert.IsTrue(comboBox.IsDropDownOpen, "Typing in the speaker box should open the filtered dropdown automatically.");
-        Assert.IsTrue(comboBox.Items.Cast<string>().Contains("Speaker 7"));
-        Assert.IsFalse(comboBox.Items.Cast<string>().Contains("Speaker 1"));
+        Assert.IsTrue(comboBox.Items.Cast<AssetDatabaseWindow.SpeakerFilterItem>().Any(s => s.Tag == "Speaker 7"));
+        Assert.IsFalse(comboBox.Items.Cast<AssetDatabaseWindow.SpeakerFilterItem>().Any(s => s.Tag == "Speaker 1"));
 
         // Pressing Enter selects the exact match ("Speaker 7") and filters the lines list.
         comboBox.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(comboBox)!, 0, Key.Enter)
@@ -183,7 +185,7 @@ public class LineVirtualizationTests
         WaitForSearch(window);
         Flush(window);
 
-        Assert.AreEqual("Speaker 7", speakerFilter.SelectedItem);
+        Assert.AreEqual("Speaker 7", (speakerFilter.SelectedItem as AssetDatabaseWindow.SpeakerFilterItem)?.Tag);
         Assert.IsFalse(comboBox.IsDropDownOpen);
         Assert.HasCount(5000, lines.Items, "Selecting 'Speaker 7' should filter lines to that speaker.");
 

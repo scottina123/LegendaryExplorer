@@ -27,12 +27,83 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             public AssetDB Database { get; }
             public long PlotMetadataVersion;
             public readonly object PlotSync = new();
+            private Dictionary<string, int> _actorTagStrRefs;
+            private Dictionary<string, string> _conversationOwners;
 
             public CachedEntry(CacheKey key, AssetDB database, long plotMetadataVersion)
             {
                 Key = key;
                 Database = database;
                 PlotMetadataVersion = plotMetadataVersion;
+            }
+
+            public Dictionary<string, int> GetActorTagStrRefs()
+            {
+                Dictionary<string, int> existing = Volatile.Read(ref _actorTagStrRefs);
+                if (existing is not null)
+                {
+                    return existing;
+                }
+
+                lock (PlotSync)
+                {
+                    if (_actorTagStrRefs is not null)
+                    {
+                        return _actorTagStrRefs;
+                    }
+
+                    var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    if (Database?.Actors is not null)
+                    {
+                        foreach (ActorRecord actor in Database.Actors)
+                        {
+                            if (actor is not null
+                                && actor.GameNameStrRef > 0
+                                && !string.IsNullOrWhiteSpace(actor.Tag)
+                                && !string.Equals(actor.Tag, "None", StringComparison.OrdinalIgnoreCase))
+                            {
+                                map.TryAdd(actor.Tag.Trim(), actor.GameNameStrRef);
+                            }
+                        }
+                    }
+
+                    Volatile.Write(ref _actorTagStrRefs, map);
+                    return map;
+                }
+            }
+
+            public Dictionary<string, string> GetConversationOwners()
+            {
+                Dictionary<string, string> existing = Volatile.Read(ref _conversationOwners);
+                if (existing is not null)
+                {
+                    return existing;
+                }
+
+                lock (PlotSync)
+                {
+                    if (_conversationOwners is not null)
+                    {
+                        return _conversationOwners;
+                    }
+
+                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (Database?.Conversations is not null)
+                    {
+                        foreach (Conversation convo in Database.Conversations)
+                        {
+                            if (convo is not null
+                                && !string.IsNullOrWhiteSpace(convo.ConvName)
+                                && !string.IsNullOrWhiteSpace(convo.OwnerFriendlyName))
+                            {
+                                map.TryAdd(convo.ConvName.Trim(), convo.OwnerFriendlyName.Trim());
+                            }
+                        }
+                    }
+
+                    Volatile.Write(ref _conversationOwners, map);
+                    return map;
+                }
             }
         }
 
@@ -136,6 +207,121 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             });
             Volatile.Write(ref _prewarmTask, task);
             return task;
+        }
+
+        /// <summary>
+        /// Non-blocking lookup of a tag's <see cref="ActorRecord.GameNameStrRef"/> from any <see cref="AssetDB"/>
+        /// already cached in memory for <paramref name="game"/>. Never performs disk I/O.
+        /// </summary>
+        public static bool TryGetCachedActorTagStrRef(MEGame game, string tag, out int strRef)
+        {
+            strRef = 0;
+            if (game is MEGame.Unknown or MEGame.UDK || string.IsNullOrWhiteSpace(tag))
+            {
+                return false;
+            }
+
+            CachedEntry match = TryFindCachedEntryForGame(game);
+            return match is not null && match.GetActorTagStrRefs().TryGetValue(tag.Trim(), out strRef) && strRef > 0;
+        }
+
+        /// <summary>
+        /// Non-blocking lookup of a conversation's <see cref="Conversation.OwnerFriendlyName"/> from any <see cref="AssetDB"/>
+        /// already cached in memory for <paramref name="game"/>. Never performs disk I/O.
+        /// </summary>
+        public static bool TryGetCachedConversationOwner(MEGame game, string conversationName, out string ownerTag)
+        {
+            ownerTag = null;
+            if (game is MEGame.Unknown or MEGame.UDK || string.IsNullOrWhiteSpace(conversationName))
+            {
+                return false;
+            }
+
+            CachedEntry match = TryFindCachedEntryForGame(game);
+            return match is not null
+                   && match.GetConversationOwners().TryGetValue(conversationName.Trim(), out ownerTag)
+                   && !string.IsNullOrWhiteSpace(ownerTag);
+        }
+
+        public static bool HasCachedDatabase(MEGame game) => TryFindCachedEntryForGame(game) is not null;
+
+        public static bool HasDatabaseFileOnDisk(MEGame game)
+        {
+            if (game is MEGame.Unknown or MEGame.UDK)
+            {
+                return false;
+            }
+
+            string dbPath = AssetDatabaseWindow.GetDBPath(game);
+            return !string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath);
+        }
+
+        /// <summary>
+        /// Asynchronously resolves a conversation's <see cref="Conversation.OwnerFriendlyName"/> from the existing
+        /// <see cref="AssetDB"/> archive for <paramref name="game"/> (reusing cache or joining startup prewarm).
+        /// </summary>
+        public static async Task<string> GetConversationOwnerAsync(MEGame game, string conversationName, CancellationToken cancellationToken = default)
+        {
+            if (game is MEGame.Unknown or MEGame.UDK || string.IsNullOrWhiteSpace(conversationName))
+            {
+                return null;
+            }
+
+            if (TryGetCachedConversationOwner(game, conversationName, out string cachedOwner))
+            {
+                return cachedOwner;
+            }
+
+            string dbPath = AssetDatabaseWindow.GetDBPath(game);
+            if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
+            {
+                return null;
+            }
+
+            string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
+            try
+            {
+                CachedEntry entry = await GetOrLoadEntryAsync(dbPath, game, build, cancellationToken).ConfigureAwait(false);
+                if (entry is not null
+                    && entry.Database?.DatabaseVersion == AssetDatabaseWindow.dbCurrentBuild
+                    && entry.GetConversationOwners().TryGetValue(conversationName.Trim(), out string ownerTag)
+                    && !string.IsNullOrWhiteSpace(ownerTag))
+                {
+                    return ownerTag;
+                }
+            }
+            catch
+            {
+                // Best-effort fallback only.
+            }
+
+            return null;
+        }
+
+        private static CachedEntry TryFindCachedEntryForGame(MEGame game)
+        {
+            if (game is MEGame.Unknown or MEGame.UDK)
+            {
+                return null;
+            }
+
+            lock (Gate)
+            {
+                if (_mostRecentEntry is not null && _mostRecentEntry.Key.Game == game)
+                {
+                    return _mostRecentEntry;
+                }
+
+                foreach (var (key, weakRef) in Entries)
+                {
+                    if (key.Game == game && weakRef.TryGetTarget(out CachedEntry entry))
+                    {
+                        return entry;
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>

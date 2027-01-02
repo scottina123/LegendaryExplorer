@@ -10,6 +10,7 @@
     <Grid>
         <ComboBox x:Name="PART_ComboBox"
                   ItemsSource="{Binding ItemsSource, ElementName=WatermarkComboBoxControl}"
+                  ItemTemplate="{Binding ItemTemplate, ElementName=WatermarkComboBoxControl}"
                   SelectedItem="{Binding SelectedItem, ElementName=WatermarkComboBoxControl, Mode=TwoWay}"
                   SelectedIndex="{Binding SelectedIndex, ElementName=WatermarkComboBoxControl, Mode=TwoWay}"
                   IsEditable="True"

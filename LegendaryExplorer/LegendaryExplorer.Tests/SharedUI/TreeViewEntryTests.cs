@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
@@ -118,108 +119,133 @@ public class TreeViewEntryTests
     }
 
     [TestMethod]
-    [DataRow(false, "module_tag\n\"Local game name\"")]
-    [DataRow(true, "module_tag\nInherited: \"Module template game name\"")]
-    public void SimpleUseModuleSubtitlePrefersOwnGameNameAndFallsBackFromZero(bool useZeroIntProperty, string expected)
+    public void TreeViewEntryHidesUseModuleGameNameWhenTagTlkResolvesAndFallsBackWhenUnresolved()
     {
         using var subtitles = new SubtitleTestSettings();
-        using IMEPackage package = CreateGameNamePackage();
-        ExportEntry archetype = CreateSubtitleExport(package, "ModuleTemplate", "SFXSimpleUseModule");
-        ExportEntry module = CreateSubtitleExport(package, "UseModule", "SFXSimpleUseModule");
-        archetype.WriteProperty(new StringRefProperty(692098, "m_srGameName"));
-        module.Archetype = archetype;
-        module.WriteProperty(new NameProperty("module_tag", "Tag"));
-        if (useZeroIntProperty)
+        using var tagDb = new TagDatabaseTestScope(new Dictionary<string, int>
         {
-            module.WriteProperty(new IntProperty(0, "m_srGameName"));
-        }
-        else
-        {
-            module.WriteProperty(new StringRefProperty(692097, "m_srGameName"));
-        }
-
-        using var treeEntry = new TreeViewEntry(module);
-
-        Assert.AreEqual(expected, treeEntry.SubText);
-    }
-
-    [TestMethod]
-    public void ActorSubtitlePrefersAnyLocalModuleGameNameOverInheritedModuleNames()
-    {
-        using var subtitles = new SubtitleTestSettings();
+            ["global_hackett"] = 692097,
+            ["inherited_actor_tag"] = 692098
+        });
         using IMEPackage package = CreateGameNamePackage();
         ExportEntry level = CreateSubtitleExport(package, "PersistentLevel", "Level");
         ExportEntry actorArchetype = CreateSubtitleExport(package, "ActorTemplate", "SFXStuntActor");
-        ExportEntry actor = CreateSubtitleExport(package, "Actor", "SFXStuntActor", level);
-        ExportEntry moduleArchetype = CreateSubtitleExport(package, "ModuleTemplate", "SFXSimpleUseModule");
-        ExportEntry firstModule = CreateSubtitleExport(package, "InheritedUseModule", "SFXSimpleUseModule", actor);
-        ExportEntry secondModule = CreateSubtitleExport(package, "LocalUseModule", "SFXSimpleUseModule", actor);
-        ExportEntry actorArchetypeModule = CreateSubtitleExport(package, "ActorTemplateModule", "SFXSimpleUseModule", actorArchetype);
-        actor.Archetype = actorArchetype;
-        actor.WriteProperty(new NameProperty("actor_tag", "Tag"));
+        ExportEntry resolvedActor = CreateSubtitleExport(package, "ResolvedActor", "SFXStuntActor", level);
+        ExportEntry resolvedModule = CreateSubtitleExport(package, "ResolvedUseModule", "SFXSimpleUseModule", resolvedActor);
+        resolvedActor.Archetype = actorArchetype;
+        resolvedActor.WriteProperty(new NameProperty("global_hackett", "Tag"));
+        resolvedModule.WriteProperty(new StringRefProperty(692099, "m_srGameName"));
+        resolvedActor.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(resolvedModule)], "Modules"));
+
+        // When the tag's TLK string resolves, hide the use-module game name.
+        using var resolvedActorTreeEntry = new TreeViewEntry(resolvedActor);
+        Assert.AreEqual("global_hackett (Admiral Hackett)\nActorTemplate", resolvedActorTreeEntry.SubText);
+
+        // When a module has no tag (or an unresolved tag), fall back to m_srGameName.
+        using var resolvedModuleTreeEntry = new TreeViewEntry(resolvedModule);
+        Assert.AreEqual("\"Unused Module Game Name\"", resolvedModuleTreeEntry.SubText);
+
+        // When an actor has an unresolved tag, show the tag AND fall back to the use-module game name underneath.
+        ExportEntry unresolvedActor = CreateSubtitleExport(package, "UnresolvedActor", "SFXStuntActor", level);
+        ExportEntry unresolvedModule = CreateSubtitleExport(package, "UnresolvedUseModule", "SFXSimpleUseModule", unresolvedActor);
+        unresolvedActor.Archetype = actorArchetype;
+        unresolvedActor.WriteProperty(new NameProperty("unknown_custom_tag", "Tag"));
+        unresolvedModule.WriteProperty(new StringRefProperty(692099, "m_srGameName"));
+        unresolvedActor.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(unresolvedModule)], "Modules"));
+
+        using var unresolvedActorTreeEntry = new TreeViewEntry(unresolvedActor);
+        Assert.AreEqual("unknown_custom_tag\n\"Unused Module Game Name\"\nActorTemplate", unresolvedActorTreeEntry.SubText);
+
+        // When an actor has an inherited tag whose TLK string resolves, also hide the use-module game name.
+        ExportEntry inheritedActor = CreateSubtitleExport(package, "InheritedActor", "SFXStuntActor", level);
+        ExportEntry inheritedModule = CreateSubtitleExport(package, "InheritedUseModule", "SFXSimpleUseModule", inheritedActor);
         actorArchetype.WriteProperty(new NameProperty("inherited_actor_tag", "Tag"));
-        firstModule.Archetype = moduleArchetype;
-        firstModule.WriteProperty(new StringRefProperty(0, "m_srGameName"));
-        moduleArchetype.WriteProperty(new StringRefProperty(692098, "m_srGameName"));
-        secondModule.WriteProperty(new IntProperty(692097, "m_srGameName"));
-        actorArchetypeModule.WriteProperty(new StringRefProperty(692099, "m_srGameName"));
-        actor.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(firstModule), new ObjectProperty(secondModule)], "Modules"));
-        actorArchetype.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(actorArchetypeModule)], "Modules"));
+        inheritedActor.Archetype = actorArchetype;
+        inheritedModule.WriteProperty(new StringRefProperty(692099, "m_srGameName"));
+        inheritedActor.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(inheritedModule)], "Modules"));
+        using var inheritedTreeEntry = new TreeViewEntry(inheritedActor);
 
-        using var treeEntry = new TreeViewEntry(actor);
-
-        Assert.AreEqual("actor_tag\n\"Local game name\"\nActorTemplate", treeEntry.SubText);
+        Assert.AreEqual("ActorTemplate\nInherited: inherited_actor_tag (Inherited Character)", inheritedTreeEntry.SubText);
     }
 
     [TestMethod]
-    [DataRow(true, "Inherited: \"Module template game name\"")]
-    [DataRow(false, "Inherited: \"Actor template game name\"")]
-    public void ActorSubtitleFallsBackThroughModuleAndActorArchetypes(bool hasOwnModule, string expected)
+    public void TreeViewEntryShowsTlkStringNextToFindActorGroupNameAndFindByTag()
     {
         using var subtitles = new SubtitleTestSettings();
-        using IMEPackage package = CreateGameNamePackage();
-        ExportEntry actor = CreateSubtitleExport(package, "PointOfInterest", "SFXPointOfInterest");
-        ExportEntry actorArchetype = CreateSubtitleExport(package, "ActorTemplate", "SFXPointOfInterest");
-        ExportEntry actorBase = CreateSubtitleExport(package, "ActorBase", "SFXPointOfInterest");
-        ExportEntry actorBaseModule = CreateSubtitleExport(package, "ActorBaseModule", "SFXSimpleUseModule", actorBase);
-        actor.Archetype = actorArchetype;
-        actorArchetype.Archetype = actorBase;
-        actorBaseModule.WriteProperty(new StringRefProperty(692099, "m_srGameName"));
-        actorBase.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(actorBaseModule)], "Modules"));
-        if (hasOwnModule)
+        using var tagDb = new TagDatabaseTestScope(new Dictionary<string, int>
         {
-            ExportEntry module = CreateSubtitleExport(package, "UseModule", "SFXSimpleUseModule", actor);
-            ExportEntry moduleArchetype = CreateSubtitleExport(package, "ModuleTemplate", "SFXSimpleUseModule");
-            ExportEntry moduleBase = CreateSubtitleExport(package, "ModuleBase", "SFXSimpleUseModule");
-            module.Archetype = moduleArchetype;
-            moduleArchetype.Archetype = moduleBase;
-            module.WriteProperty(new StringRefProperty(0, "m_srGameName"));
-            moduleBase.WriteProperty(new StringRefProperty(692098, "m_srGameName"));
-            actor.WriteProperty(new ArrayProperty<ObjectProperty>([new ObjectProperty(module)], "Modules"));
-        }
+            ["global_hackett"] = 692097
+        });
+        using IMEPackage package = CreateGameNamePackage();
+        ExportEntry group = CreateSubtitleExport(package, "InterpGroup_0", "InterpGroup");
+        group.WriteProperty(new NameProperty("global_hackett", "m_nmSFXFindActor"));
+        group.WriteProperty(new NameProperty("global_hackett", "GroupName"));
 
-        using var treeEntry = new TreeViewEntry(actor);
+        using var groupTreeEntry = new TreeViewEntry(group);
 
-        Assert.AreEqual(expected, treeEntry.SubText);
+        Assert.AreEqual("global_hackett (Admiral Hackett)\nglobal_hackett (Admiral Hackett)", groupTreeEntry.SubText);
     }
 
     [TestMethod]
-    public void SimpleUseModuleSubtitleHidesUnresolvedNamesAndStopsAtArchetypeCycles()
+    public void InterpreterShowsTlkStringNextToTagPropertiesAndIgnoresNonTagProperties()
     {
-        using var subtitles = new SubtitleTestSettings();
+        using var tagDb = new TagDatabaseTestScope(new Dictionary<string, int>
+        {
+            ["global_hackett"] = 692097,
+            ["Up"] = 692098,
+            ["None"] = 692099
+        });
         using IMEPackage package = CreateGameNamePackage();
-        ExportEntry missingNameModule = CreateSubtitleExport(package, "MissingNameModule", "SFXSimpleUseModule");
-        missingNameModule.WriteProperty(new StringRefProperty(123456789, "m_srGameName"));
-        ExportEntry cyclicModule = CreateSubtitleExport(package, "CyclicModule", "SFXSimpleUseModule");
-        ExportEntry cyclicArchetype = CreateSubtitleExport(package, "CyclicTemplate", "SFXSimpleUseModule");
-        cyclicModule.Archetype = cyclicArchetype;
-        cyclicArchetype.Archetype = cyclicModule;
+        ExportEntry actor = CreateSubtitleExport(package, "Actor", "SFXStuntActor");
+        var parent = new UPropertyTreeViewEntry { AttachedExport = actor };
 
-        using var missingNameTreeEntry = new TreeViewEntry(missingNameModule);
-        using var cyclicTreeEntry = new TreeViewEntry(cyclicModule);
+        var tagProp = new NameProperty("global_hackett", "Tag");
+        UPropertyTreeViewEntry tagEntry = InterpreterExportLoader.GenerateUPropertyTreeViewEntry(tagProp, parent, actor);
+        Assert.AreEqual("global_hackett (Admiral Hackett)", tagEntry.ParsedValue);
 
-        Assert.IsNull(missingNameTreeEntry.SubText);
-        Assert.IsNull(cyclicTreeEntry.SubText);
+        var findTagStrProp = new StrProperty("global_hackett", "m_sObjectTagToFind");
+        UPropertyTreeViewEntry findTagStrEntry = InterpreterExportLoader.GenerateUPropertyTreeViewEntry(findTagStrProp, parent, actor);
+        Assert.AreEqual("Admiral Hackett", findTagStrEntry.ParsedValue);
+
+        var speakerArray = new ArrayProperty<NameProperty>([new NameProperty("global_hackett")], "m_aSpeakerList");
+        var speakerArrayNode = new UPropertyTreeViewEntry { AttachedExport = actor, Property = speakerArray };
+        UPropertyTreeViewEntry speakerItemEntry = InterpreterExportLoader.GenerateUPropertyTreeViewEntry(speakerArray[0], speakerArrayNode, actor);
+        Assert.AreEqual("global_hackett (Admiral Hackett)", speakerItemEntry.ParsedValue);
+
+        var stageProp = new NameProperty("Up", "StageMark");
+        UPropertyTreeViewEntry stageEntry = InterpreterExportLoader.GenerateUPropertyTreeViewEntry(stageProp, parent, actor);
+        Assert.AreEqual("Up", stageEntry.ParsedValue);
+
+        var noneTagProp = new NameProperty("None", "Tag");
+        UPropertyTreeViewEntry noneEntry = InterpreterExportLoader.GenerateUPropertyTreeViewEntry(noneTagProp, parent, actor);
+        Assert.AreEqual("None", noneEntry.ParsedValue);
+    }
+
+    [TestMethod]
+    public void ActorTagLookupFormatsAndFiltersCorrectly()
+    {
+        using var tagDb = new TagDatabaseTestScope(new Dictionary<string, int>
+        {
+            ["global_hackett"] = 692097,
+            ["EDI"] = 692100,
+            ["None"] = 692099
+        });
+        using IMEPackage package = CreateGameNamePackage();
+
+        Assert.AreEqual("global_hackett (Admiral Hackett)", ActorTagLookup.FormatTag("global_hackett", package));
+        Assert.AreEqual("global_hackett - Admiral Hackett", ActorTagLookup.FormatTagInline("global_hackett", package));
+        Assert.AreEqual("owner (global_hackett - Admiral Hackett)", ActorTagLookup.FormatOwnerTag("global_hackett", package));
+        Assert.AreEqual("EDI", ActorTagLookup.FormatTag("EDI", package));
+        Assert.AreEqual("None", ActorTagLookup.FormatTag("None", package));
+
+        Assert.IsTrue(ActorTagLookup.IsTagPropertyName("Tag"));
+        Assert.IsTrue(ActorTagLookup.IsTagPropertyName("m_sObjectTagToFind"));
+        Assert.IsTrue(ActorTagLookup.IsTagPropertyName("m_nmSFXFindActor"));
+        Assert.IsTrue(ActorTagLookup.IsTagPropertyName("m_aSpeakerList"));
+        Assert.IsTrue(ActorTagLookup.IsTagPropertyName("sSpeakerTag"));
+        Assert.IsFalse(ActorTagLookup.IsTagPropertyName("BioStage"));
+        Assert.IsFalse(ActorTagLookup.IsTagPropertyName("StageMark"));
+        Assert.IsFalse(ActorTagLookup.IsTagPropertyName("Percentage"));
     }
 
     private static ExportEntry CreateSubtitleExport(IMEPackage package, string name, string className, IEntry parent = null)
@@ -235,13 +261,22 @@ public class TreeViewEntryTests
         ExportEntry talkFile = package.CreateExport("tlk", "BioTlkFile", indexed: false);
         var compressor = new HuffmanCompression();
         compressor.LoadInputData([
-            new TLKStringRef(692097, "Local game name"),
-            new TLKStringRef(692098, "Module template game name"),
-            new TLKStringRef(692099, "Actor template game name")]);
+            new TLKStringRef(692097, "Admiral Hackett"),
+            new TLKStringRef(692098, "Inherited Character"),
+            new TLKStringRef(692099, "Unused Module Game Name"),
+            new TLKStringRef(692100, "EDI")]);
         compressor.SerializeTalkfileToExport(talkFile);
         package.LocalTalkFiles.Clear();
         package.LocalTalkFiles.Add(new ME1TalkFile(talkFile));
         return package;
+    }
+
+    private sealed class TagDatabaseTestScope : IDisposable
+    {
+        public TagDatabaseTestScope(IReadOnlyDictionary<string, int> entries) =>
+            ActorTagLookup.SetTagDatabaseForTesting(entries);
+
+        public void Dispose() => ActorTagLookup.ResetTagDatabaseForTesting();
     }
 
     private sealed class SubtitleTestSettings : IDisposable

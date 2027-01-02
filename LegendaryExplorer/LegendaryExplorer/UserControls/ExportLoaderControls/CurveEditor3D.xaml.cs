@@ -141,7 +141,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         public string NodeLabel => $"{(Node.IsReply ? "R" : "E")}{Node.NodeCount}";
         public string LineLabel => string.IsNullOrWhiteSpace(Node.Line) ? $"StrRef {Node.LineStrRef}" : Node.Line;
         public string DisplayLabel => $"{NodeLabel}  {LineLabel}";
-        public string SpeakerLabel => Node.SpeakerTag?.SpeakerName ?? "None";
+        public string SpeakerLabel => Node.SpeakerTag?.DisplayName ?? "None";
         public string ListenerLabel { get; init; }
         public string StrRefLabel => Node.LineStrRef > 0 ? Node.LineStrRef.ToString(CultureInfo.InvariantCulture) : "No TLK";
         public string DurationLabel => $"{Duration:0.00}s";
@@ -2365,7 +2365,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         Reference = reference,
         Duration = GetDialogueNodeTimelineDuration(node),
         ListenerLabel = conversation.Speakers.FirstOrDefault(speaker => speaker.SpeakerID == node.Listener)
-                            ?.SpeakerName ?? "None",
+                            ?.DisplayName ?? "None",
         TreeDepth = treeDepth
     };
 

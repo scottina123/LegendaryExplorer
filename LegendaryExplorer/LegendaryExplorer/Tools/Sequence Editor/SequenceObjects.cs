@@ -1023,16 +1023,16 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             switch (prop)
                             {
                                 case NameProperty nameProp when nameProp.Name == "m_sObjectTagToFind":
-                                    return nameProp.Value.Instanced;
+                                    return ActorTagLookup.FormatTag(nameProp.Value.Instanced, export.FileRef);
                                 case StrProperty strProp when strProp.Name == "m_sObjectTagToFind":
-                                    return strProp.Value;
+                                    return ActorTagLookup.FormatTag(strProp.Value, export.FileRef);
                                 case ObjectProperty objProp when objProp.Name == "ObjValue":
                                     {
                                         IEntry entry = Pcc.GetEntry(objProp.Value);
                                         if (entry == null) return unknownValue;
                                         if (entry is ExportEntry objValueExport && objValueExport.GetProperty<NameProperty>("Tag") is NameProperty tagProp && tagProp.Value != objValueExport.ObjectName)
                                         {
-                                            return $"#{entry.UIndex}\n{entry.ObjectName.Instanced}\n{tagProp.Value}";
+                                            return $"#{entry.UIndex}\n{entry.ObjectName.Instanced}\n{ActorTagLookup.FormatTag(tagProp.Value.Instanced, export.FileRef)}";
                                         }
                                         return $"#{entry.UIndex}\n{entry.ObjectName.Instanced}";
                                     }
@@ -1235,7 +1235,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             attachedInterpGroups = SceneShopHelper.GetAttachedInterpGroups(entry);
             string groupName = SceneShopHelper.GetGroupName(entry);
             string titleText = !string.IsNullOrEmpty(groupName)
-                ? $"#{UIndex} : {groupName}"
+                ? $"#{UIndex} : {ActorTagLookup.FormatTag(groupName, entry.FileRef)}"
                 : $"#{UIndex} : {entry.ObjectName.Instanced}";
 
             var subheaderParts = new List<string>();
@@ -1275,7 +1275,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             for (int i = 0; i < visibleCount; i++)
             {
                 ExportEntry group = attachedInterpGroups[i];
-                string gName = SceneShopHelper.GetInterpGroupDisplayName(group);
+                string gName = ActorTagLookup.FormatTag(SceneShopHelper.GetInterpGroupDisplayName(group), group.FileRef);
                 string trackSummary = SceneShopHelper.GetInterpGroupTrackSummary(group);
                 string rowLabel = $"#{group.UIndex} {gName} [{trackSummary}]".Truncate(46, true);
                 var rowText = new SText(rowLabel, BoxTextColor, false)

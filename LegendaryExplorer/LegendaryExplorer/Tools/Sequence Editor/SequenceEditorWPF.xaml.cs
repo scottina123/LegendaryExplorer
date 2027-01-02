@@ -8549,7 +8549,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             }
 
             var choices = groups.ToDictionary(
-                group => $"{group.GetProperty<NameProperty>("GroupName")?.Value.Instanced ?? group.ObjectName.Instanced} ({group.UIndex})",
+                group => $"{ActorTagLookup.FormatTag(group.GetProperty<NameProperty>("GroupName")?.Value.Instanced ?? group.ObjectName.Instanced, group.FileRef)} ({group.UIndex})",
                 group => group,
                 StringComparer.Ordinal);
             string selectedGroup = StringSelectorDialog.GetValue(this, prompt, title, choices.Keys);

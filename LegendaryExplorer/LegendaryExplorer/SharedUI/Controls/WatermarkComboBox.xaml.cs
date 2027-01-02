@@ -109,6 +109,16 @@ namespace LegendaryExplorer.SharedUI.Controls
             set => SetValue(ItemsPanelProperty, value);
         }
 
+        public static readonly DependencyProperty ItemTemplateProperty =
+            DependencyProperty.Register(nameof(ItemTemplate), typeof(DataTemplate), typeof(WatermarkComboBox),
+                new PropertyMetadata(null));
+
+        public DataTemplate ItemTemplate
+        {
+            get => (DataTemplate)GetValue(ItemTemplateProperty);
+            set => SetValue(ItemTemplateProperty, value);
+        }
+
         public string Text
         {
             get => PART_ComboBox.Text;

@@ -733,9 +733,11 @@ namespace LegendaryExplorer.DialogueEditor
         public static readonly string ME3ViewsPath = Path.Combine(DialogueEditorDataFolder, @"ME3DialogueViews\");
         public static readonly string ME2ViewsPath = Path.Combine(DialogueEditorDataFolder, @"ME2DialogueViews\");
         public static readonly string ME1ViewsPath = Path.Combine(DialogueEditorDataFolder, @"ME1DialogueViews\");
-        internal static string ActorDatabasePath = Path.Combine(AppDirectories.ExecFolder, "ActorTagdb.json");
-        private static bool TagDBLoaded;
-        private static Dictionary<string, int> ActorStrRefs;
+        internal static string ActorDatabasePath
+        {
+            get => ActorTagLookup.ActorDatabasePath;
+            set => ActorTagLookup.ActorDatabasePath = value;
+        }
 
         private string _statusText;
         public string StatusText
@@ -1981,6 +1983,10 @@ namespace LegendaryExplorer.DialogueEditor
                     SelectedConv.ParseScripts();
                     SelectedConv.ParseNSFFX();
                     SelectedConv.ParseSequence();
+                    if (ApplyOwnerFriendlyName(SelectedConv))
+                    {
+                        RefreshOwnerSpeakerUi(rebuildGraph: false);
+                    }
                     SelectedConv.ParseWwiseBank();
                     SelectedConv.ParseStageDirections(TLKLookup);
 
@@ -2223,12 +2229,44 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
+        private static void PopulateSpeakerFriendlyNames(ConversationExtended conversation)
+        {
+            if (conversation?.Export?.FileRef is not IMEPackage package || conversation.Speakers == null)
+            {
+                return;
+            }
+
+            foreach (SpeakerExtended speaker in conversation.Speakers)
+            {
+                if (speaker == null || speaker.SpeakerID < 0)
+                {
+                    continue;
+                }
+
+                if (speaker.StrRefID <= 0)
+                {
+                    int strRefId = LookupTagRef(speaker.SpeakerName, package.Game);
+                    if (strRefId > 0)
+                    {
+                        speaker.StrRefID = strRefId;
+                        speaker.FriendlyName = GlobalFindStrRefbyID(strRefId, package);
+                    }
+                }
+                else if (string.IsNullOrWhiteSpace(speaker.FriendlyName))
+                {
+                    speaker.FriendlyName = GlobalFindStrRefbyID(speaker.StrRefID, package);
+                }
+            }
+        }
+
         private bool ApplyOwnerFriendlyName(ConversationExtended conversation, bool queueAsyncIfNeeded = true)
         {
             if (conversation?.Export?.FileRef == null || conversation.Speakers == null)
             {
                 return false;
             }
+
+            PopulateSpeakerFriendlyNames(conversation);
 
             var ownerSpeaker = conversation.Speakers.FirstOrDefault(speaker => speaker.SpeakerID == -1);
             if (ownerSpeaker == null)
@@ -2270,7 +2308,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
             {
-                ownerSpeaker.FriendlyName = ownerFriendlyName;
+                ownerSpeaker.FriendlyName = ActorTagLookup.FormatTagInline(ownerFriendlyName, conversation.Export.FileRef);
                 return !string.Equals(previousFriendlyName, ownerSpeaker.FriendlyName, StringComparison.Ordinal);
             }
 
@@ -2316,12 +2354,13 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
+            string formattedResolved = ActorTagLookup.FormatTagInline(resolved, capturedPackage);
             bool sourceChanged = false;
             bool changedSelected = false;
             var sourceOwner = conversation.Speakers?.FirstOrDefault(s => s.SpeakerID == -1);
-            if (sourceOwner != null && !string.Equals(sourceOwner.FriendlyName, resolved, StringComparison.Ordinal))
+            if (sourceOwner != null && !string.Equals(sourceOwner.FriendlyName, formattedResolved, StringComparison.Ordinal))
             {
-                sourceOwner.FriendlyName = resolved;
+                sourceOwner.FriendlyName = formattedResolved;
                 sourceChanged = true;
                 RemoveConversationGraphCache([conversation.UIndex]);
             }
@@ -2329,13 +2368,20 @@ namespace LegendaryExplorer.DialogueEditor
             if (SelectedConv != null && SelectedConv.UIndex == conversation.UIndex)
             {
                 var selectedOwner = SelectedConv.Speakers?.FirstOrDefault(s => s.SpeakerID == -1);
-                if (selectedOwner != null && !string.Equals(selectedOwner.FriendlyName, resolved, StringComparison.Ordinal))
+                if (selectedOwner != null && !string.Equals(selectedOwner.FriendlyName, formattedResolved, StringComparison.Ordinal))
                 {
-                    selectedOwner.FriendlyName = resolved;
+                    selectedOwner.FriendlyName = formattedResolved;
                     changedSelected = true;
                 }
                 else if (sourceChanged && ReferenceEquals(sourceOwner, selectedOwner))
                 {
+                    changedSelected = true;
+                }
+
+                var listOwner = SelectedSpeakerList.FirstOrDefault(s => s.SpeakerID == -1);
+                if (listOwner != null && !string.Equals(listOwner.FriendlyName, formattedResolved, StringComparison.Ordinal))
+                {
+                    listOwner.FriendlyName = formattedResolved;
                     changedSelected = true;
                 }
             }
@@ -2354,6 +2400,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void GenerateSpeakerList()
         {
+            PopulateSpeakerFriendlyNames(SelectedConv);
             SelectedSpeakerList.ClearEx();
 
             foreach (var spkr in SelectedConv.Speakers)
@@ -7816,21 +7863,11 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 if (Speakers_ListBox.SelectedIndex >= 0)
                 {
-                    if (SelectedSpeaker.StrRefID <= 0)
+                    if (SelectedSpeaker.SpeakerID >= 0 && SelectedSpeaker.StrRefID <= 0)
                     {
-                        int lookedUpStrRef = LookupTagRef(SelectedSpeaker.SpeakerName);
-                        if (lookedUpStrRef > 0)
-                        {
-                            SelectedSpeaker.StrRefID = lookedUpStrRef;
-                            SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
-                        }
-                        else if (SelectedSpeaker.SpeakerID != -1
-                                 || !Settings.Global_UseOwnerFriendlyNames
-                                 || string.IsNullOrWhiteSpace(SelectedSpeaker.FriendlyName))
-                        {
-                            SelectedSpeaker.StrRefID = lookedUpStrRef;
-                            SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
-                        }
+                        int lookedUpStrRef = LookupTagRef(SelectedSpeaker.SpeakerName, Pcc?.Game ?? MEGame.Unknown);
+                        SelectedSpeaker.StrRefID = lookedUpStrRef;
+                        SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
                     }
 
                     TextBox_Speaker_Name.IsEnabled = SelectedSpeaker.SpeakerID >= 0;
@@ -8052,7 +8089,7 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     Keyboard.ClearFocus();
                     SelectedSpeakerList[selectedIndex].SpeakerNameRef = SelectedSpeaker.SpeakerNameRef;
-                    SelectedSpeaker.StrRefID = LookupTagRef(SelectedSpeaker.SpeakerName);
+                    SelectedSpeaker.StrRefID = LookupTagRef(SelectedSpeaker.SpeakerName, Pcc?.Game ?? MEGame.Unknown);
                     SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeakerList[selectedIndex].StrRefID, Pcc);
 
                     SaveSpeakerChangesInPlace(rebuildGraphInPlace: true);
@@ -8725,7 +8762,7 @@ namespace LegendaryExplorer.DialogueEditor
                 femaleFaceFx = CreateBlankSpeakerFaceFx(speakerName.Instanced, isMale: false);
             }
 
-            int strRefId = LookupTagRef(speakerName.Instanced);
+            int strRefId = LookupTagRef(speakerName.Instanced, Pcc?.Game ?? MEGame.Unknown);
             string friendlyName = strRefId > 0 ? GlobalFindStrRefbyID(strRefId, Pcc) : "No Data";
             SelectedSpeakerList.Add(new SpeakerExtended(maxID + 1, speakerName, maleFaceFx, femaleFaceFx, strRefId, friendlyName));
             SaveSpeakerChangesInPlace(reindexSpeakerIds: true);
@@ -9443,35 +9480,8 @@ namespace LegendaryExplorer.DialogueEditor
             dialog.Show();
         }
 
-        private static int LookupTagRef(string actortag)
-        {
-            if (!TagDBLoaded)
-            {
-                Dictionary<string, int> loaded = null;
-                if (File.Exists(ActorDatabasePath))
-                {
-                    try
-                    {
-                        loaded = JsonConvert.DeserializeObject<Dictionary<string, int>>(File.ReadAllText(ActorDatabasePath));
-                    }
-                    catch
-                    {
-                        loaded = null;
-                    }
-                }
-                ActorStrRefs = loaded != null
-                    ? new Dictionary<string, int>(loaded, StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                TagDBLoaded = true;
-            }
-
-            if (string.IsNullOrEmpty(actortag) || ActorStrRefs == null)
-            {
-                return 0;
-            }
-
-            return ActorStrRefs.TryGetValue(actortag, out int strRef) ? strRef : 0;
-        }
+        private static int LookupTagRef(string actortag, MEGame game = MEGame.Unknown) =>
+            ActorTagLookup.LookupStrRef(actortag, game);
 
         private void EditBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {

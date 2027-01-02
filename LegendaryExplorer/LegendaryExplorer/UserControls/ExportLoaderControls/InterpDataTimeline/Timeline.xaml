@@ -314,7 +314,7 @@
                                     <ColumnDefinition />
                                 </Grid.ColumnDefinitions>
                                 <Canvas Grid.Column="0">
-                                    <TextBlock Text="{Binding GroupName}" Canvas.Left="25" Canvas.Top="3" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                                    <TextBlock Text="{Binding DisplayGroupName}" Canvas.Left="25" Canvas.Top="3" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                                     <StackPanel Canvas.Right="11" Canvas.Top="4" Orientation="Horizontal"
                                                 Visibility="{Binding IsLevelEditorConnected,
                                                     RelativeSource={RelativeSource AncestorType=UserControl},
