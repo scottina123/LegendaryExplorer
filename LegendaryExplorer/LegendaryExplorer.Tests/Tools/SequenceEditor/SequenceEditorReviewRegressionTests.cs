@@ -4,12 +4,16 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI.Bases;
+using LegendaryExplorer.SharedUI.Controls;
+using LegendaryExplorer.SharedUI.PeregrineTreeView;
 using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.SequenceObjects;
 using LegendaryExplorerCore;
@@ -379,6 +383,162 @@ public class SequenceEditorReviewRegressionTests
         {
             CloseWindow(window);
             tempDir.Delete(recursive: true);
+        }
+    }
+
+    [STATestMethod]
+    public void OpeningSequenceEditorDoesNotAutoScrollSequenceTreeDown()
+    {
+        InitializeApplication();
+        DispatcherHelper.Initialize();
+        DispatcherHelper.EmptyQueue();
+        using var settingsPersistence = new SettingsPersistenceScope();
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("NoAutoScroll.pcc", MEGame.LE3);
+        var main = CreateSequence(package, "Main_Sequence");
+        var children = new List<ExportEntry>();
+        for (int i = 0; i < 40; i++)
+        {
+            var child = CreateSequence(package, $"SubSequence_{i:D2}", main);
+            if (i % 5 == 0)
+            {
+                CreateSequence(package, $"Nested_{i:D2}", child);
+            }
+            children.Add(child);
+        }
+
+        var tempDir = Directory.CreateTempSubdirectory("SeqReviewTests-");
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var window = CreateWindow(package, Path.Combine(tempDir.FullName, "NoAutoScroll.pcc"));
+        try
+        {
+            // Drain enough idle dispatcher ticks for any queued BringIntoView operations to run.
+            DrainIdleTicks(60);
+
+            var tree = (TreeView)window.FindName("Sequences_TreeView");
+            var scrollViewer = FindVisualDescendant<ScrollViewer>(tree);
+            Assert.IsNotNull(scrollViewer, "Sequences_TreeView should have a ScrollViewer.");
+            Assert.IsGreaterThan(0d, scrollViewer.ScrollableHeight,
+                "Test setup requires enough sequences to overflow the tree viewport.");
+            Assert.AreEqual(0d, scrollViewer.VerticalOffset,
+                $"Opening Sequence Editor must keep the sequence tree at the top, not scrolled to {scrollViewer.VerticalOffset}.");
+
+            // Reloading sequences in an already-open window must also stay at the top.
+            typeof(SequenceEditorWPF).GetMethod("LoadSequences", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(window, null);
+            DrainIdleTicks(60);
+            Assert.AreEqual(0d, scrollViewer.VerticalOffset,
+                $"Reloading sequences must keep the sequence tree at the top, not scrolled to {scrollViewer.VerticalOffset}.");
+
+            // Filtering and clearing the sequence search box must not auto-scroll down.
+            foreach (var node in window.TreeViewRootNodes.SelectMany(n => n.FlattenTree()).Skip(1))
+            {
+                node.IsExpanded = false;
+            }
+            DrainIdleTicks(5);
+            scrollViewer.ScrollToVerticalOffset(0);
+            var searchBox = (SearchBox)window.FindName("SequencesSearchBox");
+            var innerSearchTextBox = (TextBox)searchBox.FindName("searchBox");
+            innerSearchTextBox.Text = "Nested_";
+            DrainIdleTicks(20);
+            Assert.AreEqual(0d, scrollViewer.VerticalOffset,
+                $"Filtering sequences must not auto-scroll the tree down (offset={scrollViewer.VerticalOffset}).");
+            searchBox.Clear();
+            DrainIdleTicks(20);
+            Assert.AreEqual(0d, scrollViewer.VerticalOffset,
+                $"Clearing sequence filter must not auto-scroll the tree down (offset={scrollViewer.VerticalOffset}).");
+
+            // Programmatically navigating to a deep sequence must still bring it into view.
+            Assert.IsTrue(window.GoToExport(children[^1]));
+            DrainIdleTicks(10);
+            Assert.IsGreaterThan(0d, scrollViewer.VerticalOffset,
+                "Navigating to a sequence below the fold should still scroll the selected item into view.");
+        }
+        finally
+        {
+            DispatcherHelper.EmptyQueue();
+            CloseWindow(window);
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [STATestMethod]
+    public void TreeViewItemHelperDoesNotAutoScrollPreExpandedNestedItems()
+    {
+        InitializeApplication();
+        DispatcherHelper.Initialize();
+        DispatcherHelper.EmptyQueue();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+
+        var style = new Style(typeof(TreeViewItem));
+        style.Setters.Add(new Setter(TreeViewItem.IsExpandedProperty, true));
+        style.Setters.Add(new Setter(TreeViewItemHelper.BringSelectedItemIntoViewProperty, true));
+        style.Setters.Add(new Setter(TreeViewItemHelper.BringExpandedChildrenIntoViewProperty, true));
+
+        var treeView = new TreeView
+        {
+            Height = 160,
+            ItemContainerStyle = style
+        };
+        var root = new TreeViewItem { Header = "Root" };
+        for (int i = 0; i < 30; i++)
+        {
+            var parent = new TreeViewItem { Header = $"Parent_{i:D2}" };
+            parent.Items.Add(new TreeViewItem { Header = $"Child_{i:D2}" });
+            root.Items.Add(parent);
+        }
+        treeView.Items.Add(root);
+
+        var host = new Window
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Left = -10000,
+            Top = -10000,
+            Width = 300,
+            Height = 200,
+            Content = treeView
+        };
+        try
+        {
+            host.Show();
+            DrainIdleTicks(40);
+
+            var scrollViewer = FindVisualDescendant<ScrollViewer>(treeView);
+            Assert.IsNotNull(scrollViewer);
+            Assert.IsGreaterThan(0d, scrollViewer.ScrollableHeight);
+            Assert.AreEqual(0d, scrollViewer.VerticalOffset,
+                $"Pre-expanded nested TreeViewItems must not auto-scroll on load (offset={scrollViewer.VerticalOffset}).");
+        }
+        finally
+        {
+            DispatcherHelper.EmptyQueue();
+            host.Close();
+            DrainIdleTicks(2);
+        }
+    }
+
+    private static T FindVisualDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root == null) return null;
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+                return match;
+            if (FindVisualDescendant<T>(child) is { } nested)
+                return nested;
+        }
+        return null;
+    }
+
+    private static void DrainIdleTicks(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
         }
     }
 

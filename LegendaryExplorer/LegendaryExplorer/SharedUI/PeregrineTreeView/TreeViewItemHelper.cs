@@ -26,35 +26,41 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
         private static void BringSelectedItemIntoViewChanged(DependencyObject obj, DependencyPropertyChangedEventArgs args)
         {
-            if (!(args.NewValue is bool))
+            if (args.NewValue is not bool enabled || obj is not TreeViewItem item)
                 return;
 
-            if (!(obj is TreeViewItem item))
-                return;
-
-            if ((bool)args.NewValue)
+            item.Selected -= OnTreeViewItemSelected;
+            if (enabled)
+            {
                 item.Selected += OnTreeViewItemSelected;
-            else
-                item.Selected -= OnTreeViewItemSelected;
+                if (item.IsSelected)
+                {
+                    QueueBringSelectedItemIntoView(item);
+                }
+            }
         }
 
         private static void OnTreeViewItemSelected(object sender, RoutedEventArgs e)
         {
+            if (sender is not TreeViewItem item || !ReferenceEquals(e.OriginalSource, item))
+                return;
+
             // prevent this event bubbling up to any parent nodes
             e.Handled = true;
 
-            if (sender is TreeViewItem item)
+            QueueBringSelectedItemIntoView(item);
+        }
+
+        private static void QueueBringSelectedItemIntoView(TreeViewItem item)
+        {
+            // use DispatcherPriority.ApplicationIdle so this occurs after all operations related to tree item expansion
+            DispatcherHelper.AddToQueue(() =>
             {
-                // use DispatcherPriority.ApplicationIdle so this occurs after all operations related to tree item expansion
-                DispatcherHelper.AddToQueue(() =>
-                {
-                    if (!item.IsLoaded) return;
-                    //System.Diagnostics.Debug.WriteLine("BRINGING INTO VIEW - SELECTED NODE!");
-                    Rect newTargetRect = new Rect(-1000, 0, item.ActualWidth + 1000, item.ActualHeight);
-                    item.BringIntoView(newTargetRect);
-                }, DispatcherPriority.ApplicationIdle);
-                _ = DispatcherHelper.ProcessQueueAsync();
-            }
+                if (!item.IsLoaded || !item.IsSelected) return;
+                Rect newTargetRect = new Rect(-1000, 0, item.ActualWidth + 1000, item.ActualHeight);
+                item.BringIntoView(newTargetRect);
+            }, DispatcherPriority.ApplicationIdle);
+            _ = DispatcherHelper.ProcessQueueAsync();
         }
 
         public static bool GetBringExpandedChildrenIntoView(TreeViewItem treeViewItem)
@@ -76,47 +82,32 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
         private static void BringExpandedChildrenIntoViewChanged(DependencyObject obj, DependencyPropertyChangedEventArgs args)
         {
-            if (!(args.NewValue is bool))
+            if (args.NewValue is not bool enabled || obj is not TreeViewItem item)
                 return;
 
-            if (!(obj is TreeViewItem item))
-                return;
-
-            if ((bool)args.NewValue)
+            item.Expanded -= OnTreeViewItemExpanded;
+            if (enabled)
             {
                 item.Expanded += OnTreeViewItemExpanded;
             }
-            else
-                item.Expanded -= OnTreeViewItemExpanded;
         }
 
         private static void OnTreeViewItemExpanded(object sender, RoutedEventArgs e)
         {
+            if (sender is not TreeViewItem item || !ReferenceEquals(e.OriginalSource, item))
+                return;
+
             // prevent this event bubbling up to any parent nodes
             e.Handled = true;
 
-            if (!(sender is TreeViewItem item))
+            // Ignore expansion fired during initial container realization/binding of pre-expanded items.
+            if (!item.IsLoaded || item.ActualHeight <= 0)
                 return;
 
             // use DispatcherPriority.ContextIdle for all actions related to tree item expansion
             // this ensures that all UI elements for any newly visible children are created before any selection operation
-
-            // first bring the last child into view
-
-            //left here due to the fact it might need to be re-implemented
-            //Action action = () =>
-            //{
-            //    item.UpdateLayout();
-            //    var lastChild = item.ItemContainerGenerator.ContainerFromIndex(item.Items.Count - 1) as TreeViewItem;
-            //    //if (lastChild == null) { System.Diagnostics.Debug.WriteLine("FAIL!"); }
-            //    lastChild?.BringIntoView();
-            //};
-
-            //DispatcherHelper.AddToQueue(action, DispatcherPriority.ContextIdle);
-
-            // then bring the expanded item (back) into view
             Action action = () => {
-                if (!item.IsLoaded) return;
+                if (!item.IsLoaded || !item.IsExpanded) return;
                 Rect newTargetRect = new Rect(-1000, 0, item.ActualWidth + 1000, item.ActualHeight);
                 item.BringIntoView(newTargetRect);
             };
