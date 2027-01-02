@@ -21,12 +21,18 @@ namespace LegendaryExplorer.UnrealExtensions
     /// </summary>
     public sealed class Game1LineAudioExtractor
     {
+        private readonly bool _skipMods;
         // Package-scoped caches are reset when the package changes so a batch doesn't keep every package alive.
         private IMEPackage _cachedPackage;
         private List<ExportEntry> _soundNodeWaves;
         private readonly Dictionary<ExportEntry, ISACTBankPair> _streamingBanks = new();
         private readonly Dictionary<string, string> _isbPaths = new(StringComparer.OrdinalIgnoreCase);
         private string[] _allIsbFiles;
+
+        public Game1LineAudioExtractor(bool skipMods = false)
+        {
+            _skipMods = skipMods;
+        }
 
         private void UsePackage(IMEPackage package)
         {
@@ -73,10 +79,35 @@ namespace LegendaryExplorer.UnrealExtensions
         {
             try
             {
+                using var pcmWave = DecodeToWavStream(soundNodeWave, applyEffects);
+                if (pcmWave == null)
+                {
+                    return false;
+                }
+
+                pcmWave.Position = 0;
+                using var fs = File.Create(outputPath);
+                pcmWave.CopyTo(fs);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to extract Game 1 audio from {soundNodeWave?.InstancedFullPath}: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Decodes a SoundNodeWave into an in-memory PCM WAV stream. Returns null if the audio could not be found or decoded.
+        /// </summary>
+        public MemoryStream DecodeToWavStream(ExportEntry soundNodeWave, bool applyEffects = false)
+        {
+            try
+            {
                 using var wave = GetWaveStream(soundNodeWave, out var resolvedSample);
                 if (wave == null)
                 {
-                    return false;
+                    return null;
                 }
 
                 wave.Position = 0;
@@ -87,28 +118,16 @@ namespace LegendaryExplorer.UnrealExtensions
                     {
                         using var pcmWave = ToPcmWaveStream(wave);
                         byte[] rendered = Audio.BankAudioEffects.RenderWaveWithEffects(pcmWave, fx);
-                        File.WriteAllBytes(outputPath, rendered);
-                        return true;
+                        return new MemoryStream(rendered, writable: false);
                     }
                 }
 
-                if (wave is OggWaveStream)
-                {
-                    // Ogg Vorbis is returned undecoded; decode to 16-bit PCM.
-                    using var reader = new VorbisWaveReader(wave);
-                    WaveFileWriter.CreateWaveFile16(outputPath, reader);
-                }
-                else
-                {
-                    using var fs = File.Create(outputPath);
-                    wave.CopyTo(fs);
-                }
-                return true;
+                return ToPcmWaveStream(wave);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"Failed to extract Game 1 audio from {soundNodeWave?.InstancedFullPath}: {ex.Message}");
-                return false;
+                return null;
             }
         }
 
@@ -223,13 +242,34 @@ namespace LegendaryExplorer.UnrealExtensions
                 string gamePath = MEDirectories.GetDefaultGamePath(game);
                 _allIsbFiles = gamePath == null
                     ? []
-                    : Directory.EnumerateFiles(gamePath, "*.isb", SearchOption.AllDirectories).ToArray();
+                    : Directory.EnumerateFiles(gamePath, "*.isb", SearchOption.AllDirectories)
+                        .Where(path => !_skipMods || !IsModDlcPath(path))
+                        .ToArray();
             }
 
             string fileName = isbName + ".isb";
             string path = _allIsbFiles.FirstOrDefault(x => string.Equals(Path.GetFileName(x), fileName, StringComparison.OrdinalIgnoreCase));
             _isbPaths[isbName] = path;
             return path;
+        }
+
+        private static bool IsModDlcPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            foreach (string segment in path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                if (segment.StartsWith("DLC_MOD", StringComparison.OrdinalIgnoreCase)
+                    || segment.StartsWith("OFFDLC_MOD", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

@@ -15988,6 +15988,83 @@ namespace LegendaryExplorer.DialogueEditor
 
         #endregion
 
+        private static Audio.AudioExtractionOutputMode extractSpeakerAudioOutputMode = Audio.AudioExtractionOutputMode.IndividualFiles;
+
+        internal static (System.Windows.Window Dialog, System.Windows.Controls.CheckBox ApplyEffectsCheckBox, AudioExtractionOutputModeUI.OutputModeSelector OutputModeSelector, Func<string> GetGenderChoice)
+            CreateSpeakerAudioExtractionOptionsDialog(
+                System.Windows.Window owner,
+                int maleAudioCount,
+                int femaleAudioCount,
+                bool initialApplyEffects,
+                Audio.AudioExtractionOutputMode initialOutputMode)
+        {
+            var genderDialog = new System.Windows.Window
+            {
+                Title = "Select Genders",
+                Width = 420,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Owner = owner,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStyle = WindowStyle.ToolWindow
+            };
+            genderDialog.SetResourceReference(System.Windows.Window.BackgroundProperty, System.Windows.SystemColors.WindowBrushKey);
+            genderDialog.SetResourceReference(System.Windows.Window.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
+            CustomWindowChrome.ApplyCustomChrome(genderDialog);
+
+            string genderChoice = null;
+
+            var textBlock = new System.Windows.Controls.TextBlock
+            {
+                Text = $"Which audio files would you like to extract?\n\n" +
+                       $"Male files available: {maleAudioCount}\n" +
+                       $"Female files available: {femaleAudioCount}",
+                Margin = new Thickness(10, 15, 10, 10),
+                TextWrapping = TextWrapping.Wrap
+            };
+            textBlock.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
+
+            var buttonPanel = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 10)
+            };
+
+            var bothBtn = new System.Windows.Controls.Button { Content = "Both", Width = 70, Margin = new Thickness(5) };
+            var maleBtn = new System.Windows.Controls.Button { Content = "Male", Width = 70, Margin = new Thickness(5) };
+            var femaleBtn = new System.Windows.Controls.Button { Content = "Female", Width = 70, Margin = new Thickness(5) };
+            var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Width = 70, Margin = new Thickness(5), IsCancel = true };
+
+            bothBtn.Click += (_, _) => { genderChoice = "both"; genderDialog.DialogResult = true; };
+            maleBtn.Click += (_, _) => { genderChoice = "male"; genderDialog.DialogResult = true; };
+            femaleBtn.Click += (_, _) => { genderChoice = "female"; genderDialog.DialogResult = true; };
+
+            buttonPanel.Children.Add(bothBtn);
+            buttonPanel.Children.Add(maleBtn);
+            buttonPanel.Children.Add(femaleBtn);
+            buttonPanel.Children.Add(cancelBtn);
+
+            var outputModeSelector = AudioExtractionOutputModeUI.CreateSelector(initialOutputMode);
+
+            var applyEffectsCheckBox = new System.Windows.Controls.CheckBox
+            {
+                Content = "Apply Wwise / ISACT bank effects",
+                IsChecked = initialApplyEffects,
+                Margin = new Thickness(10, 0, 10, 6)
+            };
+            applyEffectsCheckBox.SetResourceReference(System.Windows.Controls.CheckBox.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
+
+            var mainPanel = new System.Windows.Controls.StackPanel();
+            mainPanel.Children.Add(textBlock);
+            mainPanel.Children.Add(outputModeSelector.Panel);
+            mainPanel.Children.Add(applyEffectsCheckBox);
+            mainPanel.Children.Add(buttonPanel);
+            genderDialog.Content = mainPanel;
+
+            return (genderDialog, applyEffectsCheckBox, outputModeSelector, () => genderChoice);
+        }
+
         private void ExtractSpeakerAudio()
         {
             if (SelectedSpeaker == null || SelectedSpeaker.SpeakerID < -2 || SelectedConv == null)
@@ -16030,85 +16107,31 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            // Ask if user wants to include dialogue text in filenames
-            var includeDialogueResult = MessageBox.Show(
-                "Include dialogue text in the filenames?\n\n" +
-                "Yes - Filenames will include a shortened version of the spoken line\n" +
-                "No - Filenames will only include entry number and string reference",
-                "Include Dialogue Text",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-
-            bool includeDialogueText = includeDialogueResult == MessageBoxResult.Yes;
-
-            // Ask which genders to extract
-            var genderDialog = new System.Windows.Window
-            {
-                Title = "Select Genders",
-                Width = 400,
-                SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize,
-                WindowStyle = WindowStyle.ToolWindow
-            };
-            genderDialog.SetResourceReference(System.Windows.Window.BackgroundProperty, System.Windows.SystemColors.WindowBrushKey);
-            genderDialog.SetResourceReference(System.Windows.Window.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
-            CustomWindowChrome.ApplyCustomChrome(genderDialog);
-
-            string genderChoice = null;
-
-            var textBlock = new System.Windows.Controls.TextBlock
-            {
-                Text = $"Which audio files would you like to extract?\n\n" +
-                       $"Male files available: {maleAudioCount}\n" +
-                       $"Female files available: {femaleAudioCount}",
-                Margin = new Thickness(10, 15, 10, 10),
-                TextWrapping = TextWrapping.Wrap
-            };
-            textBlock.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
-
-            var buttonPanel = new System.Windows.Controls.StackPanel
-            {
-                Orientation = System.Windows.Controls.Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 10, 0, 10)
-            };
-
-            var bothBtn = new System.Windows.Controls.Button { Content = "Both", Width = 70, Margin = new Thickness(5) };
-            var maleBtn = new System.Windows.Controls.Button { Content = "Male", Width = 70, Margin = new Thickness(5) };
-            var femaleBtn = new System.Windows.Controls.Button { Content = "Female", Width = 70, Margin = new Thickness(5) };
-            var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Width = 70, Margin = new Thickness(5), IsCancel = true };
-
-            bothBtn.Click += (_, _) => { genderChoice = "both"; genderDialog.DialogResult = true; };
-            maleBtn.Click += (_, _) => { genderChoice = "male"; genderDialog.DialogResult = true; };
-            femaleBtn.Click += (_, _) => { genderChoice = "female"; genderDialog.DialogResult = true; };
-
-            buttonPanel.Children.Add(bothBtn);
-            buttonPanel.Children.Add(maleBtn);
-            buttonPanel.Children.Add(femaleBtn);
-            buttonPanel.Children.Add(cancelBtn);
-
-            var applyEffectsCheckBox = new System.Windows.Controls.CheckBox
-            {
-                Content = "Apply Wwise / ISACT bank effects",
-                IsChecked = false,
-                Margin = new Thickness(10, 0, 10, 6)
-            };
-            applyEffectsCheckBox.SetResourceReference(System.Windows.Controls.CheckBox.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
-
-            var mainPanel = new System.Windows.Controls.StackPanel();
-            mainPanel.Children.Add(textBlock);
-            mainPanel.Children.Add(applyEffectsCheckBox);
-            mainPanel.Children.Add(buttonPanel);
-            genderDialog.Content = mainPanel;
+            var (genderDialog, applyEffectsCheckBox, outputModeSelector, getGenderChoice) =
+                CreateSpeakerAudioExtractionOptionsDialog(this, maleAudioCount, femaleAudioCount, false, extractSpeakerAudioOutputMode);
 
             if (genderDialog.ShowDialog() != true)
                 return;
 
+            string genderChoice = getGenderChoice();
             bool extractMale = genderChoice is "both" or "male";
             bool extractFemale = genderChoice is "both" or "female";
             bool applyEffects = applyEffectsCheckBox.IsChecked == true;
+            var outputMode = extractSpeakerAudioOutputMode = outputModeSelector.GetSelectedMode();
+
+            bool includeDialogueText = false;
+            if (outputMode == Audio.AudioExtractionOutputMode.IndividualFiles)
+            {
+                var includeDialogueResult = MessageBox.Show(
+                    "Include dialogue text in the filenames?\n\n" +
+                    "Yes - Filenames will include a shortened version of the spoken line\n" +
+                    "No - Filenames will only include entry number and string reference",
+                    "Include Dialogue Text",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                includeDialogueText = includeDialogueResult == MessageBoxResult.Yes;
+            }
 
             // Ask user to select folder
             using var folderDialog = new System.Windows.Forms.FolderBrowserDialog
@@ -16122,8 +16145,19 @@ namespace LegendaryExplorer.DialogueEditor
 
             try
             {
-                ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
-                    audioPackage: audioPackage, game1Extractor: game1Extractor, applyEffects: applyEffects);
+                if (outputMode == Audio.AudioExtractionOutputMode.IndividualFiles)
+                {
+                    ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
+                        audioPackage: audioPackage, game1Extractor: game1Extractor, applyEffects: applyEffects);
+                }
+                else
+                {
+                    string baseName = Audio.WaveAudioConcatenator.BuildCombinedBaseFileName(SelectedSpeaker.SpeakerName, extractMale, extractFemale);
+                    using var concatenator = new Audio.WaveAudioConcatenator(folderDialog.SelectedPath, baseName, outputMode);
+                    ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText: false, extractMale, extractFemale, folderDialog.SelectedPath,
+                        audioPackage: audioPackage, game1Extractor: game1Extractor, applyEffects: applyEffects, audioConcatenator: concatenator);
+                    concatenator.Complete();
+                }
 
                 // Open the folder in File Explorer
                 Process.Start(new ProcessStartInfo
@@ -16142,7 +16176,8 @@ namespace LegendaryExplorer.DialogueEditor
         /// <summary>
         /// Extracts audio files for a given speaker's dialogue entries and saves them to the specified output folder. 
         /// Filenames are generated based on the speaker name, entry number, string reference, and optionally 
-        /// include a shortened version of the dialogue text.
+        /// include a shortened version of the dialogue text. When <paramref name="audioConcatenator"/> is provided,
+        /// clips are appended sequentially into the concatenator instead of written as separate files.
         /// </summary>
         /// <param name="speakerEntries"></param>
         /// <param name="tag"></param>
@@ -16156,9 +16191,13 @@ namespace LegendaryExplorer.DialogueEditor
         /// <param name="applyEffects">Whether to apply Wwise / ISACT bank effects when exporting</param>
         /// <param name="extractedAudioNames">Optional set of already-extracted audio export names (e.g. WwiseStream names) used to skip duplicates across files</param>
         /// <param name="onDuplicateSkipped">Optional callback invoked each time a duplicate audio stream is skipped</param>
+        /// <param name="audioConcatenator">Optional concatenator to write all clips sequentially into unified or size-split WAV file(s)</param>
+        /// <param name="afcPathResolver">Optional resolver returning the AFC path to read for a streamed WwiseStream (return empty string to block fallback when skipping mods)</param>
         public static int ExtractAudioFilesForSpeaker(List<DialogueNodeExtended> speakerEntries, string tag, bool includeDialogueText, bool extractMale, bool extractFemale, string outputFolder, string fileNamePrefix = null,
             IMEPackage audioPackage = null, Game1LineAudioExtractor game1Extractor = null, bool applyEffects = false,
-            HashSet<string> extractedAudioNames = null, Action onDuplicateSkipped = null)
+            HashSet<string> extractedAudioNames = null, Action onDuplicateSkipped = null,
+            Audio.WaveAudioConcatenator audioConcatenator = null,
+            Func<WwiseStream, string> afcPathResolver = null)
         {
             int extractedCount = 0;
             bool outputFolderCreated = false;
@@ -16187,10 +16226,21 @@ namespace LegendaryExplorer.DialogueEditor
                     return false;
                 }
 
-                EnsureOutputFolder();
-                if (!ExtractWwiseAudio(wwiseStream, fileName, applyEffects))
+                if (audioConcatenator != null)
                 {
-                    return false;
+                    using var waveStream = DecodeWwiseAudioToStream(wwiseStream, applyEffects, afcPathResolver);
+                    if (waveStream == null || !audioConcatenator.AppendWaveStream(waveStream))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    EnsureOutputFolder();
+                    if (!ExtractWwiseAudio(wwiseStream, fileName, applyEffects, afcPathResolver))
+                    {
+                        return false;
+                    }
                 }
 
                 extractedAudioNames?.Add(streamName);
@@ -16212,10 +16262,21 @@ namespace LegendaryExplorer.DialogueEditor
                     return false;
                 }
 
-                EnsureOutputFolder();
-                if (!game1Extractor.ExtractToWav(wave, fileName, applyEffects))
+                if (audioConcatenator != null)
                 {
-                    return false;
+                    using var waveStream = game1Extractor.DecodeToWavStream(wave, applyEffects);
+                    if (waveStream == null || !audioConcatenator.AppendWaveStream(waveStream))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    EnsureOutputFolder();
+                    if (!game1Extractor.ExtractToWav(wave, fileName, applyEffects))
+                    {
+                        return false;
+                    }
                 }
 
                 extractedAudioNames?.Add(waveName);
@@ -16228,7 +16289,7 @@ namespace LegendaryExplorer.DialogueEditor
                 string baseFileName = $"{fileNamePrefix}{speakerName}_{nodePrefix}{entry.NodeCount}_SR{entry.LineStrRef}";
 
                 // Add dialogue text if requested
-                if (includeDialogueText && !string.IsNullOrWhiteSpace(entry.Line))
+                if (audioConcatenator == null && includeDialogueText && !string.IsNullOrWhiteSpace(entry.Line))
                 {
                     // Truncate to 40 characters and sanitize for filename
                     string dialogueText = entry.Line.Length > 40 ? entry.Line.Substring(0, 40) : entry.Line;
@@ -16240,7 +16301,7 @@ namespace LegendaryExplorer.DialogueEditor
                 // Extract male audio
                 if (extractMale)
                 {
-                    string maleFileName = Path.Combine(outputFolder, $"{baseFileName}_M.wav");
+                    string maleFileName = audioConcatenator == null ? Path.Combine(outputFolder, $"{baseFileName}_M.wav") : null;
                     if (entry.WwiseStream_Male != null ? TryExtractWwise(entry.WwiseStream_Male, maleFileName)
                         : isGame1 && ExtractGame1(entry, true, maleFileName))
                     {
@@ -16251,7 +16312,7 @@ namespace LegendaryExplorer.DialogueEditor
                 // Extract female audio
                 if (extractFemale)
                 {
-                    string femaleFileName = Path.Combine(outputFolder, $"{baseFileName}_F.wav");
+                    string femaleFileName = audioConcatenator == null ? Path.Combine(outputFolder, $"{baseFileName}_F.wav") : null;
                     if (entry.WwiseStream_Female != null ? TryExtractWwise(entry.WwiseStream_Female, femaleFileName)
                         : isGame1 && ExtractGame1(entry, false, femaleFileName))
                     {
@@ -16263,11 +16324,40 @@ namespace LegendaryExplorer.DialogueEditor
             return extractedCount;
         }
 
-        private static bool ExtractWwiseAudio(ExportEntry wwiseStream, string outputPath, bool applyEffects = false)
+        private static MemoryStream DecodeWwiseAudioToStream(ExportEntry wwiseStream, bool applyEffects = false, Func<WwiseStream, string> afcPathResolver = null)
         {
             try
             {
-                byte[] media = wwiseStream.GetBinaryData<WwiseStream>().ReadRaw();
+                var streamBinary = wwiseStream.GetBinaryData<WwiseStream>();
+                string afcPath = streamBinary.IsPCCStored ? null : afcPathResolver?.Invoke(streamBinary);
+                byte[] media = streamBinary.ReadRaw(afcPath);
+                if (applyEffects)
+                {
+                    var resolved = Audio.BankAudioEffects.Resolve(wwiseStream);
+                    if (resolved.HasEffects)
+                    {
+                        using var dryWave = WwiseAudio.DecodeWave(media);
+                        byte[] effected = Audio.BankAudioEffects.RenderWaveWithEffects(dryWave, resolved);
+                        return new MemoryStream(effected, writable: false);
+                    }
+                }
+
+                return WwiseAudio.DecodeWave(media);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to decode audio from {wwiseStream.InstancedFullPath}: {ex.Message}");
+            }
+            return null;
+        }
+
+        private static bool ExtractWwiseAudio(ExportEntry wwiseStream, string outputPath, bool applyEffects = false, Func<WwiseStream, string> afcPathResolver = null)
+        {
+            try
+            {
+                var streamBinary = wwiseStream.GetBinaryData<WwiseStream>();
+                string afcPath = streamBinary.IsPCCStored ? null : afcPathResolver?.Invoke(streamBinary);
+                byte[] media = streamBinary.ReadRaw(afcPath);
                 if (applyEffects)
                     Audio.BankAudioEffects.ExportWwiseWaveWithEffects(wwiseStream, 0u, media, outputPath);
                 else

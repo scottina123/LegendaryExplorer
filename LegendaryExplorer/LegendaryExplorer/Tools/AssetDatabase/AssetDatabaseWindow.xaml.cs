@@ -7076,13 +7076,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates))
+            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates, out var outputMode))
             {
                 return;
             }
 
-            // Resolve each conversation's source on the UI thread; with skipMods, prefer a non-mod copy and drop mod-only ones.
-            var conversationsToExtract = ResolveConversationsForAudioExtraction(visibleLines, skipMods, out int skippedModConversations);
+            MEGame targetGame = CurrentGame;
+            string rootPath = MEDirectories.GetDefaultGamePath(targetGame);
+            FileNameDirKeyPair[] fileListSnapshot = CurrentDataBase.FileList.ToArray();
+            string[] contentDirSnapshot = CurrentDataBase.ContentDir.ToArray();
+            Dictionary<int, string> filePathIndexSnapshot = _filePathIndex;
+
+            var nonModLoadedFiles = skipMods ? TryGetNonModLoadedFiles(targetGame, rootPath) : null;
+
+            // Resolve each conversation's source on the UI thread; with skipMods, fall back to the highest-mounted BioWare DLC or basegame copy and drop mod-only ones.
+            var conversationsToExtract = ResolveConversationsForAudioExtraction(
+                visibleLines,
+                CurrentDataBase.Conversations,
+                fileListSnapshot,
+                contentDirSnapshot,
+                targetGame,
+                rootPath,
+                skipMods,
+                nonModLoadedFiles,
+                out int skippedModConversations,
+                out var resolvedNonModPackagePaths);
             if (conversationsToExtract.Count == 0)
             {
                 MessageBox.Show(this,
@@ -7105,24 +7123,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string outputFolder = dlg.FileName;
-            bool includeText = MessageBox.Show(this,
-                "Include dialogue text in filenames?",
-                "Filename Options",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question) == MessageBoxResult.Yes;
+            bool includeText = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles &&
+                MessageBox.Show(this,
+                    "Include dialogue text in filenames?",
+                    "Filename Options",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+            string combinedLabel = cmbbx_filterSpkrs.SelectedItem as string;
+            if (string.IsNullOrWhiteSpace(combinedLabel))
+            {
+                var distinctSpeakers = visibleLines
+                    .Select(GetSpeakerExtractionLabel)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase)
+                    .Take(2)
+                    .ToList();
+                combinedLabel = distinctSpeakers.Count == 1 ? distinctSpeakers[0] : "filtered_audio";
+            }
 
             BusyHeader = "Extracting filtered line audio";
             BusyBarInd = true;
             IsBusy = true;
             BusyText = "Preparing to extract audio...";
 
-            MEGame targetGame = CurrentGame;
-            string rootPath = MEDirectories.GetDefaultGamePath(targetGame);
-            FileNameDirKeyPair[] fileListSnapshot = CurrentDataBase.FileList.ToArray();
-            string[] contentDirSnapshot = CurrentDataBase.ContentDir.ToArray();
-            Dictionary<int, string> filePathIndexSnapshot = _filePathIndex;
-
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, applyEffects, skipDuplicates, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, applyEffects, skipDuplicates, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot, outputMode, combinedLabel, skipMods: skipMods, resolvedNonModPackagePaths: resolvedNonModPackagePaths, nonModLoadedFiles: nonModLoadedFiles))
                 .ContinueWithOnUIThread(task =>
                 {
                     if (_isClosing)
@@ -7144,8 +7169,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     var result = task.Result;
                     string skippedDuplicatesText = result.DuplicatesSkipped > 0 ? $"\nDuplicate audio files skipped: {result.DuplicatesSkipped}" : string.Empty;
                     string skippedText = skippedModConversations > 0 ? $"\nDLC_MOD conversations skipped: {skippedModConversations}" : string.Empty;
+                    string audioSummary = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles
+                        ? $"Audio files extracted: {result.AudioFilesExtracted}"
+                        : $"Audio clips combined: {result.AudioFilesExtracted}\nOutput files written: {result.OutputFilesWritten}";
                     MessageBox.Show(this,
-                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\nAudio files extracted: {result.AudioFilesExtracted}{skippedDuplicatesText}{skippedText}",
+                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\n{audioSummary}{skippedDuplicatesText}{skippedText}",
                         "Extraction Complete",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -7209,14 +7237,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private static bool extractLineAudioSkipMods = true;
         private static bool extractLineAudioApplyEffects;
         private static bool extractLineAudioSkipDuplicates = true;
+        private static Audio.AudioExtractionOutputMode extractLineAudioOutputMode = Audio.AudioExtractionOutputMode.IndividualFiles;
 
-        internal static (Window Dialog, CheckBox SingleFolderCheckBox, CheckBox SkipModsCheckBox, CheckBox ApplyEffectsCheckBox, CheckBox SkipDuplicatesCheckBox, Func<string> GetGenderChoice)
-            CreateAudioExtractionOptionsDialog(Window owner, bool initialSingleFolder, bool initialSkipMods, bool initialApplyEffects, bool initialSkipDuplicates)
+        internal static (Window Dialog, CheckBox SingleFolderCheckBox, CheckBox SkipModsCheckBox, CheckBox ApplyEffectsCheckBox, CheckBox SkipDuplicatesCheckBox, AudioExtractionOutputModeUI.OutputModeSelector OutputModeSelector, Func<string> GetGenderChoice)
+            CreateAudioExtractionOptionsDialog(Window owner, bool initialSingleFolder, bool initialSkipMods, bool initialApplyEffects, bool initialSkipDuplicates,
+                Audio.AudioExtractionOutputMode initialOutputMode = Audio.AudioExtractionOutputMode.IndividualFiles)
         {
             var genderDialog = new Window
             {
                 Title = "Select Genders",
-                Width = 350,
+                Width = 420,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
                 Owner = owner,
@@ -7279,7 +7309,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var skipModsCheckBox = MakeOptionCheckBox(
                 "Skip audio from DLC_MOD folders",
                 initialSkipMods,
-                "Ignores conversations that only exist in mod DLC folders (DLC_MOD_*). If a mod overrides a vanilla conversation, the vanilla copy is used instead.");
+                "Ignores conversations that only exist in mod DLC folders (DLC_MOD_*). If a mod overrides a basegame or BioWare DLC file, the highest-mounted BioWare DLC or basegame copy is used instead.");
             var skipDuplicatesCheckBox = MakeOptionCheckBox(
                 "Skip duplicate audio files (same-named WwiseStreams)",
                 initialSkipDuplicates,
@@ -7289,8 +7319,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 initialApplyEffects,
                 "Applies Wwise (LE2/LE3) or ISACT (LE1) bank effects to extracted audio. Uncheck to extract raw dry audio without bank effects.");
 
+            singleFolderCheckBox.IsEnabled = initialOutputMode == Audio.AudioExtractionOutputMode.IndividualFiles;
+            var outputModeSelector = AudioExtractionOutputModeUI.CreateSelector(
+                initialOutputMode,
+                mode => singleFolderCheckBox.IsEnabled = mode == Audio.AudioExtractionOutputMode.IndividualFiles);
+
             var mainPanel = new StackPanel();
             mainPanel.Children.Add(textBlock);
+            mainPanel.Children.Add(outputModeSelector.Panel);
             mainPanel.Children.Add(singleFolderCheckBox);
             mainPanel.Children.Add(skipModsCheckBox);
             mainPanel.Children.Add(skipDuplicatesCheckBox);
@@ -7298,10 +7334,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
 
-            return (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, () => genderChoice);
+            return (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, outputModeSelector, () => genderChoice);
         }
 
-        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates)
+        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates, out Audio.AudioExtractionOutputMode outputMode)
         {
             extractMale = true;
             extractFemale = true;
@@ -7309,9 +7345,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             skipMods = extractLineAudioSkipMods;
             applyEffects = extractLineAudioApplyEffects;
             skipDuplicates = extractLineAudioSkipDuplicates;
+            outputMode = extractLineAudioOutputMode;
 
-            var (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, getGenderChoice) =
-                CreateAudioExtractionOptionsDialog(this, extractLineAudioToSingleFolder, extractLineAudioSkipMods, extractLineAudioApplyEffects, extractLineAudioSkipDuplicates);
+            var (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, outputModeSelector, getGenderChoice) =
+                CreateAudioExtractionOptionsDialog(this, extractLineAudioToSingleFolder, extractLineAudioSkipMods, extractLineAudioApplyEffects, extractLineAudioSkipDuplicates, extractLineAudioOutputMode);
 
             if (genderDialog.ShowDialog() != true)
             {
@@ -7325,6 +7362,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             skipMods = extractLineAudioSkipMods = skipModsCheckBox.IsChecked == true;
             applyEffects = extractLineAudioApplyEffects = applyEffectsCheckBox.IsChecked == true;
             skipDuplicates = extractLineAudioSkipDuplicates = skipDuplicatesCheckBox.IsChecked == true;
+            outputMode = extractLineAudioOutputMode = outputModeSelector.GetSelectedMode();
             return true;
         }
 
@@ -7389,65 +7427,440 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return actionDialog.ShowDialog() == true ? selectedAction : OutdatedDatabaseAction.Cancel;
         }
 
-        private Dictionary<string, Conversation> ResolveConversationsForAudioExtraction(List<ConvoLine> visibleLines, bool skipMods, out int skippedModConversations)
+        internal static Dictionary<string, Conversation> ResolveConversationsForAudioExtraction(
+            IReadOnlyList<ConvoLine> visibleLines,
+            IEnumerable<Conversation> allConversations,
+            IReadOnlyList<FileNameDirKeyPair> fileList,
+            IReadOnlyList<string> contentDirs,
+            MEGame targetGame,
+            string rootPath,
+            bool skipMods,
+            IReadOnlyDictionary<string, string> nonModLoadedFiles,
+            out int skippedModConversations,
+            out Dictionary<string, string> resolvedNonModPackagePaths)
         {
             skippedModConversations = 0;
-            var neededNames = new HashSet<string>(visibleLines.Select(line => line.Convo).Where(name => !string.IsNullOrWhiteSpace(name)), StringComparer.OrdinalIgnoreCase);
+            resolvedNonModPackagePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            var neededNames = new HashSet<string>(
+                visibleLines.Select(line => line.Convo).Where(name => !string.IsNullOrWhiteSpace(name)),
+                StringComparer.OrdinalIgnoreCase);
             var resolved = new Dictionary<string, Conversation>(StringComparer.OrdinalIgnoreCase);
 
-            if (!skipMods)
+            var conversationsByName = new Dictionary<string, List<Conversation>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var conversation in allConversations)
             {
-                foreach (string name in neededNames)
-                {
-                    if (TryGetConversation(name, out var conversation))
-                    {
-                        resolved[name] = conversation;
-                    }
-                }
-                return resolved;
-            }
-
-            var modOnlyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var conversation in CurrentDataBase.Conversations)
-            {
-                if (conversation?.ConvName == null || !neededNames.Contains(conversation.ConvName) || resolved.ContainsKey(conversation.ConvName))
+                if (conversation?.ConvName == null || !neededNames.Contains(conversation.ConvName))
                 {
                     continue;
                 }
 
-                if (IsConversationFromModDlc(conversation))
+                if (!conversationsByName.TryGetValue(conversation.ConvName, out var list))
                 {
-                    modOnlyNames.Add(conversation.ConvName);
+                    list = [];
+                    conversationsByName[conversation.ConvName] = list;
+                }
+
+                list.Add(conversation);
+            }
+
+            if (!skipMods)
+            {
+                foreach (var (name, list) in conversationsByName)
+                {
+                    resolved[name] = list[0];
+                }
+
+                return resolved;
+            }
+
+            var officialDlcMounts = BuildOfficialDlcMountPriorities(targetGame, rootPath);
+
+            // Map each filename to its highest-mounted non-mod (BioWare official DLC or basegame) FileList entry.
+            var bestNonModFileKeysByName = new Dictionary<string, (int FileKey, string ContentDir, int Priority)>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < fileList.Count; i++)
+            {
+                var (fileName, dirKey) = fileList[i];
+                if (string.IsNullOrWhiteSpace(fileName) || dirKey < 0 || dirKey >= contentDirs.Count)
+                {
+                    continue;
+                }
+
+                string contentDir = contentDirs[dirKey];
+                if (IsModContentDir(contentDir, targetGame))
+                {
+                    continue;
+                }
+
+                int priority = GetNonModContentDirPriority(contentDir, targetGame, officialDlcMounts);
+                if (!bestNonModFileKeysByName.TryGetValue(fileName, out var existing) || priority > existing.Priority)
+                {
+                    bestNonModFileKeysByName[fileName] = (i, contentDir, priority);
+                }
+            }
+
+            foreach (var (convName, candidates) in conversationsByName)
+            {
+                Conversation bestNonModConv = null;
+                int bestNonModConvPriority = -1;
+
+                foreach (var candidate in candidates)
+                {
+                    if (IsConversationFromModDlc(candidate, fileList, contentDirs, targetGame))
+                    {
+                        continue;
+                    }
+
+                    int priority = GetConversationNonModPriority(candidate, fileList, contentDirs, targetGame, officialDlcMounts);
+                    if (bestNonModConv == null || priority > bestNonModConvPriority)
+                    {
+                        bestNonModConv = candidate;
+                        bestNonModConvPriority = priority;
+                    }
+                }
+
+                if (bestNonModConv != null)
+                {
+                    // Even if AssetDB recorded a basegame or lower BioWare DLC copy, check if a higher-mounted
+                    // official BioWare DLC also ships this file so we extract from the highest non-mod mount.
+                    string fileName = TryGetConversationFileName(bestNonModConv, fileList);
+                    if (!string.IsNullOrWhiteSpace(fileName)
+                        && TryFindBestNonModFallback(fileName, bestNonModFileKeysByName, nonModLoadedFiles, targetGame, officialDlcMounts, out int fallbackFileKey, out string fallbackDiskPath, out int fallbackPriority)
+                        && fallbackPriority > bestNonModConvPriority)
+                    {
+                        if (!string.IsNullOrWhiteSpace(fallbackDiskPath))
+                        {
+                            resolvedNonModPackagePaths[convName] = fallbackDiskPath;
+                        }
+
+                        resolved[convName] = CloneConversationWithFileKey(bestNonModConv, fallbackFileKey);
+                    }
+                    else
+                    {
+                        resolved[convName] = bestNonModConv;
+                    }
+
+                    continue;
+                }
+
+                // Every AssetDB conversation record for convName points into a DLC_MOD folder.
+                // If the file exists in a lower-mounted BioWare official DLC or basegame, extract from that copy instead of skipping.
+                Conversation resolvedFallback = null;
+                string resolvedFallbackPath = null;
+                int bestFallbackPriority = -1;
+
+                foreach (var modCandidate in candidates)
+                {
+                    string fileName = TryGetConversationFileName(modCandidate, fileList);
+                    if (string.IsNullOrWhiteSpace(fileName))
+                    {
+                        continue;
+                    }
+
+                    if (TryFindBestNonModFallback(fileName, bestNonModFileKeysByName, nonModLoadedFiles, targetGame, officialDlcMounts, out int fallbackFileKey, out string fallbackDiskPath, out int fallbackPriority)
+                        && fallbackPriority > bestFallbackPriority)
+                    {
+                        bestFallbackPriority = fallbackPriority;
+                        resolvedFallback = CloneConversationWithFileKey(modCandidate, fallbackFileKey);
+                        resolvedFallbackPath = fallbackDiskPath;
+                    }
+                }
+
+                if (resolvedFallback != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(resolvedFallbackPath))
+                    {
+                        resolvedNonModPackagePaths[convName] = resolvedFallbackPath;
+                    }
+
+                    resolved[convName] = resolvedFallback;
                 }
                 else
                 {
-                    resolved[conversation.ConvName] = conversation;
+                    skippedModConversations++;
                 }
             }
 
-            modOnlyNames.ExceptWith(resolved.Keys);
-            skippedModConversations = modOnlyNames.Count;
             return resolved;
         }
 
-        private bool IsConversationFromModDlc(Conversation conversation)
+        private static bool TryFindBestNonModFallback(
+            string fileName,
+            IReadOnlyDictionary<string, (int FileKey, string ContentDir, int Priority)> bestNonModFileKeysByName,
+            IReadOnlyDictionary<string, string> nonModLoadedFiles,
+            MEGame targetGame,
+            IReadOnlyDictionary<string, int> officialDlcMounts,
+            out int fallbackFileKey,
+            out string fallbackDiskPath,
+            out int bestPriority)
         {
-            int fileKey = conversation.ConvFile.FileKey;
-            if (fileKey < 0 || fileKey >= CurrentDataBase.FileList.Count)
+            fallbackFileKey = -1;
+            fallbackDiskPath = null;
+            bestPriority = -1;
+
+            bool hasDb = bestNonModFileKeysByName.TryGetValue(fileName, out var dbEntry);
+            string diskPath = null;
+            bool hasDisk = nonModLoadedFiles != null
+                && nonModLoadedFiles.TryGetValue(fileName, out diskPath)
+                && File.Exists(diskPath)
+                && !IsModDlcPath(diskPath, targetGame);
+
+            if (!hasDb && !hasDisk)
             {
                 return false;
             }
 
-            int directoryKey = CurrentDataBase.FileList[fileKey].DirectoryKey;
-            if (directoryKey < 0 || directoryKey >= CurrentDataBase.ContentDir.Count)
+            int dbPriority = hasDb ? dbEntry.Priority : -1;
+            int diskPriority = hasDisk ? GetNonModPathPriority(diskPath, targetGame, officialDlcMounts) : -1;
+
+            if (hasDisk && (!hasDb || diskPriority >= dbPriority))
             {
-                return false;
+                fallbackFileKey = hasDb ? dbEntry.FileKey : -1;
+                fallbackDiskPath = diskPath;
+                bestPriority = diskPriority;
+                return true;
             }
 
-            return CurrentDataBase.ContentDir[directoryKey]?.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase) == true;
+            fallbackFileKey = dbEntry.FileKey;
+            fallbackDiskPath = null;
+            bestPriority = dbPriority;
+            return true;
         }
 
-        internal (int ConversationsProcessed, int AudioFilesExtracted, int DuplicatesSkipped) ExtractFilteredLinesAudio(
+        private static Conversation CloneConversationWithFileKey(Conversation source, int fileKey) =>
+            new(
+                source.ConvName,
+                source.IsAmbient,
+                new FileKeyExportPair(fileKey, 0),
+                source.PackageName,
+                source.ConversationExportIndex,
+                source.OwnerObjectRef,
+                source.OwnerFriendlyName,
+                source.StageDirections);
+
+        private static string TryGetConversationFileName(Conversation conversation, IReadOnlyList<FileNameDirKeyPair> fileList)
+        {
+            int fileKey = conversation.ConvFile.FileKey;
+            if (fileKey >= 0 && fileKey < fileList.Count && !string.IsNullOrWhiteSpace(fileList[fileKey].FileName))
+            {
+                return fileList[fileKey].FileName;
+            }
+
+            return !string.IsNullOrWhiteSpace(conversation.PackageName)
+                ? Path.GetFileName(conversation.PackageName)
+                : null;
+        }
+
+        internal static bool IsModContentDir(string contentDir, MEGame game)
+        {
+            if (string.IsNullOrWhiteSpace(contentDir))
+            {
+                return false;
+            }
+
+            if (contentDir.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (contentDir.StartsWith("DLC_", StringComparison.OrdinalIgnoreCase)
+                || contentDir.StartsWith("OFFDLC_", StringComparison.OrdinalIgnoreCase))
+            {
+                string normalized = contentDir.NormalizeDLCFolderName() ?? contentDir;
+                if (game != MEGame.Unknown && !MELoadedDLC.IsOfficialDLC(normalized, game))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsModDlcPath(string path, MEGame game)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            foreach (string segment in path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                if (IsModContentDir(segment, game))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsConversationFromModDlc(
+            Conversation conversation,
+            IReadOnlyList<FileNameDirKeyPair> fileList,
+            IReadOnlyList<string> contentDirs,
+            MEGame game)
+        {
+            int fileKey = conversation.ConvFile.FileKey;
+            if (fileKey < 0 || fileKey >= fileList.Count)
+            {
+                return IsModDlcPath(conversation.PackageName, game);
+            }
+
+            int directoryKey = fileList[fileKey].DirectoryKey;
+            if (directoryKey < 0 || directoryKey >= contentDirs.Count)
+            {
+                return false;
+            }
+
+            return IsModContentDir(contentDirs[directoryKey], game);
+        }
+
+        private static Dictionary<string, int> BuildOfficialDlcMountPriorities(MEGame game, string rootPath)
+        {
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (game == MEGame.Unknown || string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
+            {
+                return result;
+            }
+
+            foreach (string dlcDir in MELoadedDLC.GetOfficialDLCFolders(game, rootPath))
+            {
+                string dlcName = Path.GetFileName(dlcDir);
+                if (!string.IsNullOrWhiteSpace(dlcName))
+                {
+                    result[dlcName] = MELoadedDLC.GetMountPriority(dlcDir, game);
+                }
+            }
+
+            return result;
+        }
+
+        private static int GetNonModContentDirPriority(string contentDir, MEGame game, IReadOnlyDictionary<string, int> officialDlcMounts)
+        {
+            if (string.IsNullOrWhiteSpace(contentDir))
+            {
+                return 0;
+            }
+
+            string normalized = contentDir.NormalizeDLCFolderName() ?? contentDir;
+            if (officialDlcMounts != null && officialDlcMounts.TryGetValue(normalized, out int mount) && mount > 0)
+            {
+                return mount;
+            }
+
+            if (game != MEGame.Unknown)
+            {
+                var official = MEDirectories.OfficialDLC(game);
+                for (int i = 0; i < official.Count; i++)
+                {
+                    if (string.Equals(official[i], normalized, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return 1 + i;
+                    }
+                }
+            }
+
+            return 0;
+        }
+
+        private static int GetNonModPathPriority(string path, MEGame game, IReadOnlyDictionary<string, int> officialDlcMounts)
+        {
+            string contentDir = AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
+            return GetNonModContentDirPriority(contentDir, game, officialDlcMounts);
+        }
+
+        private static int GetConversationNonModPriority(
+            Conversation conversation,
+            IReadOnlyList<FileNameDirKeyPair> fileList,
+            IReadOnlyList<string> contentDirs,
+            MEGame game,
+            IReadOnlyDictionary<string, int> officialDlcMounts)
+        {
+            int fileKey = conversation.ConvFile.FileKey;
+            if (fileKey < 0 || fileKey >= fileList.Count)
+            {
+                return 0;
+            }
+
+            int directoryKey = fileList[fileKey].DirectoryKey;
+            if (directoryKey < 0 || directoryKey >= contentDirs.Count)
+            {
+                return 0;
+            }
+
+            return GetNonModContentDirPriority(contentDirs[directoryKey], game, officialDlcMounts);
+        }
+
+        private static IReadOnlyDictionary<string, string> TryGetNonModLoadedFiles(MEGame targetGame, string rootPath)
+        {
+            if (targetGame == MEGame.Unknown || string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
+            {
+                return null;
+            }
+
+            try
+            {
+                string cookedPath = MEDirectories.GetCookedPath(targetGame, rootPath);
+                if (string.IsNullOrWhiteSpace(cookedPath) || !Directory.Exists(cookedPath))
+                {
+                    return null;
+                }
+
+                return MELoadedFiles.GetFilesLoadedInGame(targetGame, forceReload: true, includeAFCs: true, gameRootOverride: rootPath, includeModDLC: false);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to enumerate non-mod game files for {targetGame} at '{rootPath}': {ex.Message}");
+                return null;
+            }
+        }
+
+        private static string ResolveNonModAfcPath(WwiseStream stream, MEGame game, IReadOnlyDictionary<string, string> nonModLoadedFiles)
+        {
+            if (stream == null || stream.IsPCCStored || string.IsNullOrWhiteSpace(stream.Filename))
+            {
+                return null;
+            }
+
+            string afcFilename = stream.Filename + ".afc";
+            string packagePath = stream.Export?.FileRef?.FilePath;
+            if (!string.IsNullOrWhiteSpace(packagePath) && !IsModDlcPath(packagePath, game))
+            {
+                string packageDir = Path.GetDirectoryName(packagePath);
+                if (!string.IsNullOrWhiteSpace(packageDir))
+                {
+                    string localPath = Path.Combine(packageDir, afcFilename);
+                    if (File.Exists(localPath))
+                    {
+                        return localPath;
+                    }
+                }
+
+                string cooked = game is MEGame.ME2 ? "CookedPC" : "CookedPCConsole";
+                int cookedIdx = packagePath.IndexOf(cooked, StringComparison.OrdinalIgnoreCase);
+                if (cookedIdx >= 0)
+                {
+                    string topCookedAfc = Path.Combine(packagePath[..cookedIdx], cooked, afcFilename);
+                    if (File.Exists(topCookedAfc))
+                    {
+                        return topCookedAfc;
+                    }
+                }
+            }
+
+            if (nonModLoadedFiles != null
+                && nonModLoadedFiles.TryGetValue(afcFilename, out string nonModAfc)
+                && File.Exists(nonModAfc)
+                && !IsModDlcPath(nonModAfc, game))
+            {
+                return nonModAfc;
+            }
+
+            // Return empty string (not null) so WwiseAudio.ReadRaw does not fall back to GetPathToAFC() which includes DLC_MOD.
+            return string.Empty;
+        }
+
+        internal (int ConversationsProcessed, int AudioFilesExtracted, int DuplicatesSkipped, int OutputFilesWritten) ExtractFilteredLinesAudio(
             List<ConvoLine> visibleLines,
             Dictionary<string, Conversation> conversations,
             string outputFolder,
@@ -7461,90 +7874,130 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string rootPath,
             FileNameDirKeyPair[] fileListSnapshot,
             string[] contentDirSnapshot,
-            Dictionary<int, string> filePathIndexSnapshot)
+            Dictionary<int, string> filePathIndexSnapshot,
+            Audio.AudioExtractionOutputMode outputMode = Audio.AudioExtractionOutputMode.IndividualFiles,
+            string combinedBaseLabel = null,
+            long maxSplitFileSizeBytes = Audio.WaveAudioConcatenator.DefaultMaxSplitFileSizeBytes,
+            bool skipMods = false,
+            IReadOnlyDictionary<string, string> resolvedNonModPackagePaths = null,
+            IReadOnlyDictionary<string, string> nonModLoadedFiles = null)
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
             int duplicatesSkipped = 0;
-            var game1Extractor = new Game1LineAudioExtractor(); // caches ISB paths across conversations
+            var game1Extractor = new Game1LineAudioExtractor(skipMods); // caches ISB paths across conversations
             var extractedAudioNames = skipDuplicates ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
+            Func<WwiseStream, string> afcPathResolver = skipMods
+                ? stream => ResolveNonModAfcPath(stream, targetGame, nonModLoadedFiles)
+                : null;
 
-            foreach (var conversationGroup in visibleLines
-                         .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
+            Audio.WaveAudioConcatenator concatenator = null;
+            if (outputMode != Audio.AudioExtractionOutputMode.IndividualFiles)
             {
-                if (_isClosing)
+                string label = combinedBaseLabel;
+                if (string.IsNullOrWhiteSpace(label))
                 {
-                    break;
-                }
-
-                if (conversationGroup.Key == null || !conversations.TryGetValue(conversationGroup.Key, out var conversation))
-                {
-                    continue;
-                }
-
-                using var conversationContext = TryCreateConversationLoadContextForExtraction(
-                    conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot);
-                if (conversationContext == null)
-                {
-                    continue;
-                }
-
-                var convoData = conversationContext.ConversationData;
-                convoData.LoadConversation(TLKManagerWPF.GlobalFindStrRefbyID, true);
-
-                int extractedForConversation = 0;
-                foreach (var speakerGroup in conversationGroup
-                             .GroupBy(line => GetSpeakerExtractionLabel(line), StringComparer.CurrentCultureIgnoreCase))
-                {
-                    var matchingNodes = speakerGroup
-                        .SelectMany(line => FindMatchingDialogueNodes(convoData, line))
-                        .DistinctBy(node => (node.IsReply, node.NodeCount, node.LineStrRef))
+                    var distinctSpeakers = visibleLines
+                        .Select(GetSpeakerExtractionLabel)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Distinct(StringComparer.CurrentCultureIgnoreCase)
+                        .Take(2)
                         .ToList();
+                    label = distinctSpeakers.Count == 1 ? distinctSpeakers[0] : "filtered_audio";
+                }
 
-                    if (matchingNodes.Count == 0)
+                string combinedBaseName = Audio.WaveAudioConcatenator.BuildCombinedBaseFileName(label, extractMale, extractFemale);
+                concatenator = new Audio.WaveAudioConcatenator(outputFolder, combinedBaseName, outputMode, maxSplitFileSizeBytes);
+            }
+
+            using (concatenator)
+            {
+                foreach (var conversationGroup in visibleLines
+                             .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (_isClosing)
+                    {
+                        break;
+                    }
+
+                    if (conversationGroup.Key == null || !conversations.TryGetValue(conversationGroup.Key, out var conversation))
                     {
                         continue;
                     }
 
-                    string convoName = SanitizePathSegment(conversationGroup.Key);
-                    var convoFolder = singleFolder ? outputFolder : Path.Combine(outputFolder, convoName);
+                    string explicitNonModPath = null;
+                    resolvedNonModPackagePaths?.TryGetValue(conversationGroup.Key, out explicitNonModPath);
 
-                    extractedForConversation += DialogueEditorWindow.ExtractAudioFilesForSpeaker(
-                        matchingNodes,
-                        speakerGroup.Key,
-                        includeText,
-                        extractMale,
-                        extractFemale,
-                        convoFolder,
-                        singleFolder ? $"{convoName}_" : null,
-                        convoData.Export.FileRef,
-                        game1Extractor,
-                        applyEffects,
-                        extractedAudioNames,
-                        () => duplicatesSkipped++);
-                }
-
-                if (extractedForConversation > 0)
-                {
-                    conversationsProcessed++;
-                    audioFilesExtracted += extractedForConversation;
-                }
-
-                int convCount = conversationsProcessed;
-                int fileCount = audioFilesExtracted;
-                if (!_isClosing)
-                {
-                    Dispatcher.InvokeAsync(() =>
+                    using var conversationContext = TryCreateConversationLoadContextForExtraction(
+                        conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot,
+                        skipMods, explicitNonModPath);
+                    if (conversationContext == null)
                     {
-                        if (!_isClosing)
-                        {
-                            BusyText = $"Extracting audio...\nConversations: {convCount}\nAudio files: {fileCount}";
-                        }
-                    });
-                }
-            }
+                        continue;
+                    }
 
-            return (conversationsProcessed, audioFilesExtracted, duplicatesSkipped);
+                    var convoData = conversationContext.ConversationData;
+                    convoData.LoadConversation(TLKManagerWPF.GlobalFindStrRefbyID, true);
+
+                    int extractedForConversation = 0;
+                    foreach (var speakerGroup in conversationGroup
+                                 .GroupBy(line => GetSpeakerExtractionLabel(line), StringComparer.CurrentCultureIgnoreCase))
+                    {
+                        var matchingNodes = speakerGroup
+                            .SelectMany(line => FindMatchingDialogueNodes(convoData, line))
+                            .DistinctBy(node => (node.IsReply, node.NodeCount, node.LineStrRef))
+                            .ToList();
+
+                        if (matchingNodes.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        string convoName = SanitizePathSegment(conversationGroup.Key);
+                        var convoFolder = singleFolder || concatenator != null ? outputFolder : Path.Combine(outputFolder, convoName);
+
+                        extractedForConversation += DialogueEditorWindow.ExtractAudioFilesForSpeaker(
+                            matchingNodes,
+                            speakerGroup.Key,
+                            includeText,
+                            extractMale,
+                            extractFemale,
+                            convoFolder,
+                            singleFolder ? $"{convoName}_" : null,
+                            convoData.Export.FileRef,
+                            game1Extractor,
+                            applyEffects,
+                            extractedAudioNames,
+                            () => duplicatesSkipped++,
+                            concatenator,
+                            afcPathResolver);
+                    }
+
+                    if (extractedForConversation > 0)
+                    {
+                        conversationsProcessed++;
+                        audioFilesExtracted += extractedForConversation;
+                    }
+
+                    int convCount = conversationsProcessed;
+                    int fileCount = audioFilesExtracted;
+                    if (!_isClosing)
+                    {
+                        Dispatcher.InvokeAsync(() =>
+                        {
+                            if (!_isClosing)
+                            {
+                                string countLabel = concatenator == null ? $"Audio files: {fileCount}" : $"Audio clips combined: {fileCount}";
+                                BusyText = $"Extracting audio...\nConversations: {convCount}\n{countLabel}";
+                            }
+                        });
+                    }
+                }
+
+                concatenator?.Complete();
+                int outputFilesWritten = concatenator != null ? concatenator.OutputFiles.Count : audioFilesExtracted;
+                return (conversationsProcessed, audioFilesExtracted, duplicatesSkipped, outputFilesWritten);
+            }
         }
 
         private ConversationLoadContext TryCreateConversationLoadContextForExtraction(
@@ -7553,14 +8006,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string rootPath,
             FileNameDirKeyPair[] fileListSnapshot,
             string[] contentDirSnapshot,
-            Dictionary<int, string> filePathIndexSnapshot)
+            Dictionary<int, string> filePathIndexSnapshot,
+            bool skipMods = false,
+            string explicitNonModPath = null)
         {
             if (conversation == null)
             {
                 return null;
             }
 
-            if (TryOpenConversationPackageOffThread(conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot, out var conversationPackage)
+            if (!string.IsNullOrWhiteSpace(explicitNonModPath) && File.Exists(explicitNonModPath))
+            {
+                string fileName = TryGetConversationFileName(conversation, fileListSnapshot) ?? Path.GetFileName(explicitNonModPath);
+                if (TryOpenPackageFilePath(explicitNonModPath, fileName, out var explicitPackage)
+                    && TryResolveConversationExport(explicitPackage, conversation, out var explicitExport))
+                {
+                    return new ConversationLoadContext(new ConversationExtended(explicitExport), explicitPackage);
+                }
+
+                explicitPackage?.Dispose();
+            }
+
+            if (TryOpenConversationPackageOffThread(conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot, skipMods, out var conversationPackage)
                 && TryResolveConversationExport(conversationPackage, conversation, out var conversationExport))
             {
                 return new ConversationLoadContext(new ConversationExtended(conversationExport), conversationPackage);
@@ -7568,13 +8035,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             conversationPackage?.Dispose();
 
-            if (TryResolveConversationExportFromStartConversation(conversation, out var resolvedConversationExport, out var startConversationPackage, out var packageCache))
+            if (!skipMods && TryResolveConversationExportFromStartConversation(conversation, out var resolvedConversationExport, out var startConversationPackage, out var packageCache))
             {
                 return new ConversationLoadContext(new ConversationExtended(resolvedConversationExport), startConversationPackage, packageCache);
             }
 
-            startConversationPackage?.Dispose();
-            packageCache?.Dispose();
             return null;
         }
 
@@ -7585,6 +8050,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             FileNameDirKeyPair[] fileListSnapshot,
             string[] contentDirSnapshot,
             Dictionary<int, string> filePathIndexSnapshot,
+            bool skipMods,
             out IMEPackage package)
         {
             package = null;
@@ -7601,6 +8067,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string contentDir = contentDirSnapshot[directoryKey];
+            if (skipMods && IsModContentDir(contentDir, targetGame))
+            {
+                return false;
+            }
+
             string filePath = null;
             if (filePathIndexSnapshot is not null && filePathIndexSnapshot.TryGetValue(fileKey, out string indexed) && File.Exists(indexed))
             {
@@ -7612,6 +8083,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                            ?? FindContentDirectoryFilePath(rootPath, fileName, contentDir);
             }
 
+            if (string.IsNullOrWhiteSpace(filePath) || (skipMods && IsModDlcPath(filePath, targetGame)))
+            {
+                return false;
+            }
+
+            return TryOpenPackageFilePath(filePath, fileName, out package);
+        }
+
+        private static bool TryOpenPackageFilePath(string filePath, string fileName, out IMEPackage package)
+        {
+            package = null;
             if (string.IsNullOrWhiteSpace(filePath))
             {
                 return false;

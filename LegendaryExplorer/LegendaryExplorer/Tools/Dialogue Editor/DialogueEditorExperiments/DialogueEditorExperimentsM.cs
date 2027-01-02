@@ -431,6 +431,67 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
             }
         }
 
+        private static Audio.AudioExtractionOutputMode extractSpeakerTagOutputMode = Audio.AudioExtractionOutputMode.IndividualFiles;
+
+        internal static (Window Dialog, AudioExtractionOutputModeUI.OutputModeSelector OutputModeSelector, Func<string> GetGenderChoice)
+            CreateSpeakerTagExtractionOptionsDialog(Window owner, Audio.AudioExtractionOutputMode initialOutputMode)
+        {
+            var genderDialog = new System.Windows.Window
+            {
+                Title = "Speaker Audio Extraction Options",
+                Width = 420,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Owner = owner,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStyle = WindowStyle.ToolWindow
+            };
+            genderDialog.SetResourceReference(System.Windows.Window.BackgroundProperty, SystemColors.WindowBrushKey);
+            genderDialog.SetResourceReference(System.Windows.Window.ForegroundProperty, SystemColors.WindowTextBrushKey);
+            CustomWindowChrome.ApplyCustomChrome(genderDialog);
+
+            string genderChoice = null;
+
+            var textBlock = new System.Windows.Controls.TextBlock
+            {
+                Text = "Which audio files would you like to extract?",
+                Margin = new Thickness(10, 15, 10, 10),
+                TextWrapping = TextWrapping.Wrap
+            };
+            textBlock.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, SystemColors.WindowTextBrushKey);
+
+            var outputModeSelector = AudioExtractionOutputModeUI.CreateSelector(initialOutputMode);
+
+            var buttonPanel = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 10)
+            };
+
+            var bothBtn = new System.Windows.Controls.Button { Content = "Both", Width = 70, Margin = new Thickness(5) };
+            var maleBtn = new System.Windows.Controls.Button { Content = "Male", Width = 70, Margin = new Thickness(5) };
+            var femaleBtn = new System.Windows.Controls.Button { Content = "Female", Width = 70, Margin = new Thickness(5) };
+            var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Width = 70, Margin = new Thickness(5), IsCancel = true };
+
+            bothBtn.Click += (_, _) => { genderChoice = "both"; genderDialog.DialogResult = true; };
+            maleBtn.Click += (_, _) => { genderChoice = "male"; genderDialog.DialogResult = true; };
+            femaleBtn.Click += (_, _) => { genderChoice = "female"; genderDialog.DialogResult = true; };
+
+            buttonPanel.Children.Add(bothBtn);
+            buttonPanel.Children.Add(maleBtn);
+            buttonPanel.Children.Add(femaleBtn);
+            buttonPanel.Children.Add(cancelBtn);
+
+            var mainPanel = new System.Windows.Controls.StackPanel();
+            mainPanel.Children.Add(textBlock);
+            mainPanel.Children.Add(outputModeSelector.Panel);
+            mainPanel.Children.Add(buttonPanel);
+            genderDialog.Content = mainPanel;
+
+            return (genderDialog, outputModeSelector, () => genderChoice);
+        }
+
         public static void ExtractAllAudioFromSpeakerByTag(WPFBase window)
         {
             if (window.Pcc == null)
@@ -451,70 +512,18 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
                 return;
             }
 
-            // Determine which genders to extract
-            bool extractMale = true;
-            bool extractFemale = true;
+            var (optionsDialog, outputModeSelector, getGenderChoice) =
+                CreateSpeakerTagExtractionOptionsDialog(window as System.Windows.Window, extractSpeakerTagOutputMode);
 
-            if (speakerTag.Equals("player", StringComparison.OrdinalIgnoreCase))
+            if (optionsDialog.ShowDialog() != true)
             {
-                var genderDialog = new System.Windows.Window
-                {
-                    Title = "Select Genders",
-                    Width = 350,
-                    SizeToContent = SizeToContent.Height,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Owner = window as System.Windows.Window,
-                    ResizeMode = ResizeMode.NoResize,
-                    WindowStyle = WindowStyle.ToolWindow
-                };
-                genderDialog.SetResourceReference(System.Windows.Window.BackgroundProperty, SystemColors.WindowBrushKey);
-                genderDialog.SetResourceReference(System.Windows.Window.ForegroundProperty, SystemColors.WindowTextBrushKey);
-                CustomWindowChrome.ApplyCustomChrome(genderDialog);
-
-                string genderChoice = null;
-
-                var textBlock = new System.Windows.Controls.TextBlock
-                {
-                    Text = "Which audio files would you like to extract?",
-                    Margin = new Thickness(10, 15, 10, 10),
-                    TextWrapping = TextWrapping.Wrap
-                };
-                textBlock.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, SystemColors.WindowTextBrushKey);
-
-                var buttonPanel = new System.Windows.Controls.StackPanel
-                {
-                    Orientation = System.Windows.Controls.Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 10, 0, 10)
-                };
-
-                var bothBtn = new System.Windows.Controls.Button { Content = "Both", Width = 70, Margin = new Thickness(5) };
-                var maleBtn = new System.Windows.Controls.Button { Content = "Male", Width = 70, Margin = new Thickness(5) };
-                var femaleBtn = new System.Windows.Controls.Button { Content = "Female", Width = 70, Margin = new Thickness(5) };
-                var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Width = 70, Margin = new Thickness(5), IsCancel = true };
-
-                bothBtn.Click += (_, _) => { genderChoice = "both"; genderDialog.DialogResult = true; };
-                maleBtn.Click += (_, _) => { genderChoice = "male"; genderDialog.DialogResult = true; };
-                femaleBtn.Click += (_, _) => { genderChoice = "female"; genderDialog.DialogResult = true; };
-
-                buttonPanel.Children.Add(bothBtn);
-                buttonPanel.Children.Add(maleBtn);
-                buttonPanel.Children.Add(femaleBtn);
-                buttonPanel.Children.Add(cancelBtn);
-
-                var mainPanel = new System.Windows.Controls.StackPanel();
-                mainPanel.Children.Add(textBlock);
-                mainPanel.Children.Add(buttonPanel);
-                genderDialog.Content = mainPanel;
-
-                if (genderDialog.ShowDialog() != true)
-                {
-                    return; // User cancelled
-                }
-
-                extractMale = genderChoice is "both" or "male";
-                extractFemale = genderChoice is "both" or "female";
+                return; // User cancelled
             }
+
+            string genderChoice = getGenderChoice();
+            bool extractMale = genderChoice is "both" or "male";
+            bool extractFemale = genderChoice is "both" or "female";
+            var outputMode = extractSpeakerTagOutputMode = outputModeSelector.GetSelectedMode();
 
             // Prompt for output folder
             var dlg = new CommonOpenFileDialog
@@ -529,12 +538,13 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
             }
             var outputFolder = dlg.FileName;
 
-            // Prompt for dialogue text inclusion
-            var includeText = MessageBox.Show(window as System.Windows.Window,
-                "Include dialogue text in filenames?",
-                "Filename Options",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question) == MessageBoxResult.Yes;
+            // Prompt for dialogue text inclusion only when writing individual per-line files
+            bool includeText = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles &&
+                MessageBox.Show(window as System.Windows.Window,
+                    "Include dialogue text in filenames?",
+                    "Filename Options",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) == MessageBoxResult.Yes;
 
             var game = window.Pcc.Game;
 
@@ -550,6 +560,12 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
                 int filesProcessed = -1;
 
                 var loc = window.Pcc.Localization is MELocalization.None ? MELocalization.INT : window.Pcc.Localization;
+                using var concatenator = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles
+                    ? null
+                    : new Audio.WaveAudioConcatenator(
+                        outputFolder,
+                        Audio.WaveAudioConcatenator.BuildCombinedBaseFileName(speakerTag, extractMale, extractFemale),
+                        outputMode);
 
                 foreach (var file in allFiles)
                 {
@@ -592,20 +608,27 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
                                     // Update progress for this conversation
                                     Application.Current.Dispatcher.Invoke(() =>
                                     {
+                                        string countLabel = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles
+                                            ? $"Audio files: {totalExtracted}"
+                                            : $"Audio clips combined: {totalExtracted}";
                                         window.BusyText = $"Extracting audio from {convo.ObjectName.Name}...\n" +
                                                          $"Files: [{filesProcessed + 1}/{totalFiles}] | " +
                                                          $"Conversations: {conversationsProcessed + 1} | " +
-                                                         $"Audio files: {totalExtracted}";
+                                                         countLabel;
                                     });
 
-                                    // Create subfolder for this conversation
-                                    var convoFolder = Path.Combine(outputFolder, convo.ObjectName.Name);
-                                    Directory.CreateDirectory(convoFolder);
+                                    string targetFolder = outputFolder;
+                                    if (concatenator == null)
+                                    {
+                                        // Create subfolder for this conversation
+                                        targetFolder = Path.Combine(outputFolder, convo.ObjectName.Name);
+                                        Directory.CreateDirectory(targetFolder);
+                                    }
 
                                     // Extract audio
                                     int extracted = DialogueEditorWindow.ExtractAudioFilesForSpeaker(
-                                        speakerNodes, speakerTag, includeText, extractMale, extractFemale, convoFolder,
-                                        audioPackage: convo.FileRef);
+                                        speakerNodes, speakerTag, includeText, extractMale, extractFemale, targetFolder,
+                                        audioPackage: convo.FileRef, audioConcatenator: concatenator);
 
                                     totalExtracted += extracted;
                                     conversationsProcessed++;
@@ -625,7 +648,9 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
                     }
                 }
 
-                return new { totalExtracted, conversationsProcessed, filesProcessed };
+                concatenator?.Complete();
+                int outputFilesWritten = concatenator != null ? concatenator.OutputFiles.Count : totalExtracted;
+                return new { totalExtracted, conversationsProcessed, filesProcessed, outputFilesWritten };
             }).ContinueWith(task =>
             {
                 // Update UI on main thread when complete
@@ -644,11 +669,14 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
                     else
                     {
                         var result = task.Result;
+                        string audioSummary = outputMode == Audio.AudioExtractionOutputMode.IndividualFiles
+                            ? $"Audio files extracted: {result.totalExtracted}"
+                            : $"Audio clips combined: {result.totalExtracted}\nOutput files written: {result.outputFilesWritten}";
                         MessageBox.Show(window as Window,
                             $"Extraction complete!\n" +
                             $"Files scanned: {result.filesProcessed}\n" +
                             $"Conversations processed: {result.conversationsProcessed}\n" +
-                            $"Audio files extracted: {result.totalExtracted}",
+                            audioSummary,
                             "Extraction Complete",
                             MessageBoxButton.OK,
                             MessageBoxImage.Information);
