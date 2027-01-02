@@ -3418,49 +3418,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             RunImportAudioAndGenerateFaceFX();
         }
 
-        private void GenerateElevenLabsAudioAndImport_Click(object sender, RoutedEventArgs e)
-        {
-            if (CurrentLoadedExport == null) return;
-
-            bool isFemaleAsset = CurrentLoadedExport.ObjectName.Name.EndsWith("_F", StringComparison.OrdinalIgnoreCase);
-            bool isMaleAsset = CurrentLoadedExport.ObjectName.Name.EndsWith("_M", StringComparison.OrdinalIgnoreCase);
-            if (!isFemaleAsset && !isMaleAsset)
-            {
-                MessageBox.Show("This FaceFX asset does not end with '_F' or '_M'. Cannot determine the generated audio gender.",
-                    "Gender not found", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            if (CurrentLoadedExport.Game != MEGame.LE2 && CurrentLoadedExport.Game != MEGame.LE3)
-            {
-                MessageBox.Show("ElevenLabs audio import currently supports LE2 and LE3 packages.",
-                    "Unsupported game", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            var seeds = Lines
-                .Where(line => line.TLKID > 0)
-                .Select(line => new Tools.FaceFXEditor.ElevenLabs.ElevenLabsLineSeed(line.TLKID,
-                    line.TLKString ?? string.Empty))
-                .ToList();
-            var dialog = new Tools.FaceFXEditor.ElevenLabs.ElevenLabsGenerationDialog(
-                seeds, SelectedLineEntry?.TLKID ?? -1, isFemaleAsset, Window.GetWindow(this));
-            if (dialog.ShowDialog() == true && dialog.SelectedAudioFiles.Count > 0)
-            {
-                if (dialog.MirrorOppositeGender)
-                {
-                    RunImportAudioIntoMirroredFaceFXAssets(dialog.SelectedAudioFiles,
-                        dialog.SelectedTextsByTlkId);
-                }
-                else
-                {
-                    RunImportAudioAndGenerateFaceFX(dialog.SelectedAudioFiles, dialog.SelectedTextsByTlkId);
-                }
-            }
-        }
-
-        private void RunImportAudioAndGenerateFaceFX(IEnumerable<string> initialAudioFiles = null,
-            IReadOnlyDictionary<int, string> textOverrides = null)
+        private void RunImportAudioAndGenerateFaceFX()
         {
             if (CurrentLoadedExport == null) return;
 
@@ -3490,7 +3448,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             // Step 1: Show BulkAudioImportDialog to import WAV files
             var importDialog = new BulkAudioImportDialog(Pcc, audioFolderExport.InstancedFullPath,
                 bankStreamingAudioPackageName: streamingPackageName,
-                initialWavFiles: initialAudioFiles,
                 isDialogueBank: Pcc.Game == MEGame.LE2)
             {
                 Owner = Window.GetWindow(this)
@@ -3500,11 +3457,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
 
             // Step 2: Add or relink only the WwiseEvents created from this import. Existing FaceFX
-            // lines are deliberately included so ElevenLabs can replace their audio in-place.
+            // lines are deliberately included so re-imported audio can replace them in-place.
             var importedEventNames = BuildImportedGenderedEventNameSet(importDialog.WavFiles, Pcc.Game);
             var affectedLines = AddAudioFromFolderExportToAsset(CurrentLoadedExport, FaceFX, audioFolderExport,
                 isFemaleAsset, updateCurrentUi: true, importedEventNames);
-            ApplyFaceFxTextOverrides(affectedLines, textOverrides);
 
             if (affectedLines.Count == 0)
             {
@@ -3604,8 +3560,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             RunImportAudioIntoMirroredFaceFXAssets();
         }
 
-        private void RunImportAudioIntoMirroredFaceFXAssets(IEnumerable<string> initialAudioFiles = null,
-            IReadOnlyDictionary<int, string> textOverrides = null)
+        private void RunImportAudioIntoMirroredFaceFXAssets()
         {
             if (CurrentLoadedExport == null) return;
 
@@ -3635,8 +3590,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             var importDialog = new BulkAudioImportDialog(Pcc, audioFolderExport.InstancedFullPath,
                 bankStreamingAudioPackageName: streamingPackageName,
-                isDialogueBank: true, generateGenderedEvents: true, allowFaceFxAssetCreation: false,
-                initialWavFiles: initialAudioFiles)
+                isDialogueBank: true, generateGenderedEvents: true, allowFaceFxAssetCreation: false)
             {
                 Owner = Window.GetWindow(this)
             };
@@ -3662,8 +3616,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 isFemaleAsset: true, updateCurrentUi: currentIsFemale, importedEventNames);
             var maleLines = AddAudioFromFolderExportToAsset(maleExport, maleFaceFx, audioFolderExport,
                 isFemaleAsset: false, updateCurrentUi: !currentIsFemale, importedEventNames);
-            ApplyFaceFxTextOverrides(femaleLines, textOverrides);
-            ApplyFaceFxTextOverrides(maleLines, textOverrides);
 
             if (femaleLines.Count == 0 && maleLines.Count == 0)
             {
@@ -3710,23 +3662,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             else
             {
                 MessageBox.Show(message, "Audio Imported", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-        }
-
-        private static void ApplyFaceFxTextOverrides(IEnumerable<FaceFXLineEntry> lines,
-            IReadOnlyDictionary<int, string> textOverrides)
-        {
-            if (textOverrides == null)
-            {
-                return;
-            }
-
-            foreach (var line in lines)
-            {
-                if (textOverrides.TryGetValue(line.TLKID, out string text) && !string.IsNullOrWhiteSpace(text))
-                {
-                    line.TLKString = text;
-                }
             }
         }
 

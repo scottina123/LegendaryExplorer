@@ -102,7 +102,7 @@ public class ScottinaPresetTests
         CollectionAssert.AreEquivalent(new[]
             {
                 "DialogueEditor/DialogueEditorOptions.JSON", "CoalescedEditorState.json",
-                "FaceFXEditor/ElevenLabs.json", "CameraPresetDistanceScale.txt", "CameraPresetSelection.txt",
+                "CameraPresetDistanceScale.txt", "CameraPresetSelection.txt",
                 "SequenceEditor/CustomSequenceObjectSources.json", "PackageEditor/PINNEDFILES"
             }, tools.Properties().Select(property => property.Name).ToArray());
         Assert.IsFalse(tools.Properties().Any(property => property.Name.EndsWith("RECENTFILES", StringComparison.OrdinalIgnoreCase)),
@@ -114,9 +114,6 @@ public class ScottinaPresetTests
         var coalesced = (JObject)tools["CoalescedEditorState.json"]!;
         Assert.IsTrue(coalesced.Value<bool>("ShowTlkBoxes"));
         Assert.AreEqual(1, coalesced.Count, "Coalesced session documents and history must not be captured.");
-        var elevenLabs = (JObject)tools["FaceFXEditor/ElevenLabs.json"]!;
-        Assert.AreEqual("eleven_v3", elevenLabs.Value<string>("ModelId"));
-        Assert.IsTrue(elevenLabs.Value<bool>("RvcEnabled"));
         AssertContainsNoApiKeyProperties(ReadPreset());
         Assert.AreEqual("84.61", tools.Value<string>("CameraPresetDistanceScale.txt"));
         Assert.AreEqual(2, tools.Value<string>("CameraPresetSelection.txt")!
@@ -468,50 +465,6 @@ public class ScottinaPresetTests
         JObject merged = JObject.Parse(MergeToolSettings(null, preset));
 
         Assert.IsTrue(JToken.DeepEquals(preset, merged));
-    }
-
-    [DataTestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void ApplyingEmbeddedElevenLabsPreferencesPreservesOnlyTheUsersOwnCredentials(bool rememberApiKey)
-    {
-        var preset = (JObject)ReadPreset()["ToolSettings"]!["FaceFXEditor/ElevenLabs.json"]!;
-        var existing = new JObject
-        {
-            ["VoiceId"] = "User voice",
-            ["RememberApiKey"] = rememberApiKey,
-            ["EncryptedApiKey"] = "Fake encrypted user credential",
-            ["ApiKey"] = "Fake plaintext user credential",
-            ["api_key"] = "Fake legacy user credential"
-        };
-
-        JObject merged = JObject.Parse(MergeToolSettings(existing.ToString(), preset));
-
-        Assert.AreEqual(preset.Value<string>("VoiceId"), merged.Value<string>("VoiceId"),
-            "Apply ElevenLabs preferences from the real embedded preset.");
-        Assert.AreEqual(rememberApiKey, merged.Value<bool>("RememberApiKey"),
-            "The preset must never opt a user into remembering an API key.");
-        JProperty[] userCredentialProperties = existing.Properties().Where(IsApiKeyProperty).ToArray();
-        CollectionAssert.AreEquivalent(userCredentialProperties.Select(property => property.Name).ToArray(),
-            merged.Properties().Where(IsApiKeyProperty).Select(property => property.Name).ToArray(),
-            "The preset must never introduce API-key credentials belonging to its owner.");
-        foreach (JProperty credential in userCredentialProperties)
-        {
-            Assert.IsTrue(JToken.DeepEquals(credential.Value, merged[credential.Name]),
-                $"Applying the preset must preserve the user's own {credential.Name} value.");
-        }
-        AssertContainsNoApiKeyProperties(preset);
-    }
-
-    [TestMethod]
-    public void ApplyingEmbeddedElevenLabsPreferencesToFreshProfileCreatesNoApiKeyFields()
-    {
-        var preset = (JObject)ReadPreset()["ToolSettings"]!["FaceFXEditor/ElevenLabs.json"]!;
-
-        JObject merged = JObject.Parse(MergeToolSettings(null, preset));
-
-        Assert.IsTrue(JToken.DeepEquals(preset, merged));
-        AssertContainsNoApiKeyProperties(merged);
     }
 
     private static bool IsApiKeyProperty(JProperty property)

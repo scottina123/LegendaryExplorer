@@ -79,7 +79,7 @@ public static class ScottinaPreset
             // These are preference files, not a restore of the entire AppData directory.
             // JSON snapshots contain only preference fields to preserve other user data.
             bool json = file.Name is "DialogueEditor/DialogueEditorOptions.JSON"
-                or "CoalescedEditorState.json" or "FaceFXEditor/ElevenLabs.json";
+                or "CoalescedEditorState.json";
             bool text = file.Name is "CameraPresetDistanceScale.txt" or "CameraPresetSelection.txt"
                 or "PackageEditor/PINNEDFILES";
             bool array = file.Name == "SequenceEditor/CustomSequenceObjectSources.json";
