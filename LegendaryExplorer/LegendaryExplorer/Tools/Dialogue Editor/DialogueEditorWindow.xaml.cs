@@ -724,6 +724,7 @@ namespace LegendaryExplorer.DialogueEditor
         private PlotFieldEditorInfo inlinePlotFieldInfo;
         private bool inlinePlotFieldEditClosing;
         private ExportEntry ExportQueuedForFocusing;
+        private int? NodeExportIdQueuedForFocusing;
         public string CurrentFile;
         public string JSONpath;
         private List<SaveData> SavedPositions;
@@ -1299,10 +1300,15 @@ namespace LegendaryExplorer.DialogueEditor
             embeddedSequenceEditor.LoadEmbeddedPackage(Pcc, SelectedDialogueNode?.InterpData);
         }
 
-        public DialogueEditorWindow(ExportEntry export) : this()
+        public DialogueEditorWindow(ExportEntry export) : this(export, null)
+        {
+        }
+
+        public DialogueEditorWindow(ExportEntry export, int? nodeExportId) : this()
         {
             QueuePackageForLoad(export.FileRef);
             ExportQueuedForFocusing = export;
+            NodeExportIdQueuedForFocusing = nodeExportId is not null and not 0 ? nodeExportId : null;
         }
         private void LoadCommands()
         {
@@ -1494,8 +1500,16 @@ namespace LegendaryExplorer.DialogueEditor
                     if (ExportQueuedForFocusing != null && ExportQueuedForFocusing.ClassName == "BioConversation")
                     {
                         Conversations_ListBox.SelectedItem = Conversations.FirstOrDefault(x => x.Export.UIndex == ExportQueuedForFocusing.UIndex);
-                        SetUIMode(0, true);
                         ExportQueuedForFocusing = null;
+
+                        if (!TryFocusQueuedDialogueNode())
+                        {
+                            SetUIMode(0, true);
+                            if (SelectedConv?.IsFirstParsed == true)
+                            {
+                                NodeExportIdQueuedForFocusing = null;
+                            }
+                        }
                     }
 
                     Activate();
@@ -1609,6 +1623,7 @@ namespace LegendaryExplorer.DialogueEditor
             EndInlinePlotFieldEdit(false);
             SelectedDialogueNode = null;
             MirrorDialogueNode = null;
+            NodeExportIdQueuedForFocusing = null;
 
             // Clean up graph objects, cache, and embedded editors to prevent leaks
             graphEditor.Camera.MouseDown -= backMouseDown_Handler;
@@ -1792,6 +1807,7 @@ namespace LegendaryExplorer.DialogueEditor
             EndInlinePlotFieldEdit(false);
             SelectedDialogueNode = null;
             MirrorDialogueNode = null;
+            NodeExportIdQueuedForFocusing = null;
             SelectedObjects.ClearEx();
             SelectedConv = null;
             CurrentLoadedExport = null;
@@ -2000,6 +2016,14 @@ namespace LegendaryExplorer.DialogueEditor
 
                     SelectedConv.IsFirstParsed = true;
                     SelectedConv.DetailedParse();
+                    if (NodeExportIdQueuedForFocusing.HasValue)
+                    {
+                        RefreshView();
+                        if (!TryFocusQueuedDialogueNode())
+                        {
+                            NodeExportIdQueuedForFocusing = null;
+                        }
+                    }
                 }
 
                 foreach (var conv in Conversations.Where(conv => conv.IsFirstParsed == false).ToList()) //Get Speakers entry and replies plus convo data first
@@ -10198,6 +10222,73 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             return node;
+        }
+
+        public DiagNode SelectDialogueNodeByExportId(int exportId, bool centerView = false)
+        {
+            if (exportId == 0 || SelectedConv == null)
+            {
+                return null;
+            }
+
+            DiagNode match = CurrentObjects.OfType<DiagNode>().FirstOrDefault(dnode =>
+            {
+                int id = dnode.Node.ExportID != 0
+                    ? dnode.Node.ExportID
+                    : dnode.Node.NodeProp?.GetProp<IntProperty>("nExportID")?.Value ?? 0;
+                return id == exportId;
+            });
+
+            if (match == null)
+            {
+                return null;
+            }
+
+            if (!SelectedConv.IsParsed)
+            {
+                SelectedConv.DetailedParse();
+            }
+
+            DialogueNode_Selected(match);
+            if (centerView && graphEditor != null)
+            {
+                graphEditor.Camera.AnimateViewToCenterBounds(match.GlobalFullBounds, false, 0);
+                graphEditor.Refresh();
+            }
+
+            return match;
+        }
+
+        private bool TryFocusQueuedDialogueNode()
+        {
+            if (!NodeExportIdQueuedForFocusing.HasValue || SelectedConv == null)
+            {
+                return false;
+            }
+
+            int targetExportId = NodeExportIdQueuedForFocusing.Value;
+            DiagNode matched = SelectDialogueNodeByExportId(targetExportId, centerView: true);
+            if (matched == null)
+            {
+                return false;
+            }
+
+            NodeExportIdQueuedForFocusing = null;
+            int targetNodeUid = matched.NodeUID;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (isWindowClosing || Pcc == null || SelectedConv == null)
+                {
+                    return;
+                }
+
+                if (CurrentObjects.OfType<DiagNode>().FirstOrDefault(o => o.NodeUID == targetNodeUid) is { } targetNode)
+                {
+                    graphEditor.Camera.AnimateViewToCenterBounds(targetNode.GlobalFullBounds, false, 0);
+                    graphEditor.Refresh();
+                }
+            }));
+            return true;
         }
 
         private void DialogueNode_Selected(DiagNode obj)

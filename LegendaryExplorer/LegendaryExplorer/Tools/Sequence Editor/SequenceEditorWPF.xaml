@@ -251,6 +251,7 @@
         <ContextMenu x:Key="currentObjectsContextMenu" Opened="CurrentObjectsContextMenu_Opened">
             <MenuItem x:Name="CurrentObjectsFindMatchingRemoteEventMenuItem" Header="Find matching remote event..." Click="FindMatchingRemoteEvent_Clicked" Visibility="Collapsed" />
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Click="CurrentObjects_OpenInPackageEditor_Click" />
+            <MenuItem x:Name="CurrentObjectsOpenInDialogueEditorMenuItem" Header="Open in Dialogue Editor" Icon="{StaticResource DialogueEditorMenuIcon}" Click="OpenInDialogueEditor_Clicked" Visibility="Collapsed" />
             <MenuItem x:Name="CurrentObjectsEditConversationLabelMenuItem" Header="Set Custom Conversation Label..." Click="EditNodeConversationLabel_Click" Visibility="Collapsed" ToolTip="Set or clear your custom plain-English subtitle for this BioConversation" />
             <MenuItem x:Name="CurrentObjectsEditSequenceLabelMenuItem" Header="Set Custom Sequence Label..." Click="EditNodeSequenceLabel_Click" Visibility="Collapsed" ToolTip="Set or clear your custom plain-English subtitle for this Sequence" />
         </ContextMenu>
@@ -269,6 +270,7 @@
                       ToolTip="Clone this sequence and its contents under the same parent" />
             <MenuItem x:Name="TrashSequenceMenuItem" Header="Trash" Click="SequencesTree_Trash_Click"
                       ToolTip="Trash this sequence and its contents and remove it from its parent" />
+            <MenuItem x:Name="OpenSequenceInDialogueEditorMenuItem" Header="Open in Dialogue Editor" Icon="{StaticResource DialogueEditorMenuIcon}" Click="SequencesTree_OpenInDialogueEditor_Click" Visibility="Collapsed" />
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Click="SequencesTree_OpenInPackageEditor_Click" />
         </ContextMenu>
         <system:Boolean x:Key="True">True</system:Boolean>

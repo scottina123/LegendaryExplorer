@@ -37,6 +37,7 @@ public partial class SequenceEditorWPF
         bool canEdit = CanEditSequence(contextExport);
         bool hasConversation = contextExport != null && ConversationLabelService.TryResolveConversationName(contextExport, out _);
         bool hasSequence = contextExport != null && !hasConversation && SequenceLabelService.TryResolveSequenceEntry(contextExport, out _);
+        bool hasBioConversation = contextExport != null && SequenceDialogueNavigation.TryResolveForSequence(contextExport, out _);
         foreach (var item in menu.Items)
         {
             if (item is MenuItem { Name: "RenameSequenceMenuItem" or "CreateSubsequenceMenuItem"
@@ -51,6 +52,10 @@ public partial class SequenceEditorWPF
             else if (item is MenuItem { Name: "EditSequenceLabelMenuItem" } seqLabelItem)
             {
                 seqLabelItem.Visibility = hasSequence ? Visibility.Visible : Visibility.Collapsed;
+            }
+            else if (item is MenuItem { Name: "OpenSequenceInDialogueEditorMenuItem" } openDialogueItem)
+            {
+                openDialogueItem.Visibility = hasBioConversation ? Visibility.Visible : Visibility.Collapsed;
             }
         }
     }

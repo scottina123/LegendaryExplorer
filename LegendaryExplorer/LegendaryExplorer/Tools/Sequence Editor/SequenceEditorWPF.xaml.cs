@@ -5989,17 +5989,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (contextMenu.GetChild("dialogueEditorMenuItem") is MenuItem dialogueEditorMenuItem)
                 {
-                    if (obj is SAction sAction &&
-                        (sAction.Export.ClassName.EndsWith("SeqAct_StartConversation") ||
-                         sAction.Export.ClassName.EndsWith("StartAmbientConv")) &&
-                        sAction.Export.GetProperty<ObjectProperty>("Conv") != null)
-                    {
-                        dialogueEditorMenuItem.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        dialogueEditorMenuItem.Visibility = Visibility.Collapsed;
-                    }
+                    dialogueEditorMenuItem.Visibility = SequenceDialogueNavigation.TryResolveForNode(obj.Export, out _)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
                 }
 
                 bool nodeHasConversation = ConversationLabelService.TryResolveConversationName(obj.Export, out _);
@@ -7715,6 +7707,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 ConfigureRemoteEventSearchMenuItem(remoteEventItem, selectedExport);
             }
 
+            if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CurrentObjectsOpenInDialogueEditorMenuItem") is { } openInDialogueItem)
+            {
+                openInDialogueItem.Visibility = selectedExport != null && SequenceDialogueNavigation.TryResolveForNode(selectedExport, out _)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
             if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CurrentObjectsEditConversationLabelMenuItem") is { } convLabelItem)
             {
                 convLabelItem.Visibility = hasConversation ? Visibility.Visible : Visibility.Collapsed;
@@ -8558,55 +8557,51 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void OpenInDialogueEditor_Clicked(object sender, RoutedEventArgs e)
         {
-            if (CurrentObjects_ListBox.SelectedItem is SObj obj &&
-                (obj.Export.ClassName.EndsWith("SeqAct_StartConversation") ||
-                 obj.Export.ClassName.EndsWith("StartAmbientConv")) &&
-                obj.Export.GetProperty<ObjectProperty>("Conv") is ObjectProperty conv)
+            if (CurrentObjects_ListBox.SelectedItem is SObj obj
+                && SequenceDialogueNavigation.TryResolveForNode(obj.Export, out DialogueNavigationTarget target))
             {
-                if (Pcc.IsUExport(conv.Value))
-                {
-                    AllowWindowRefocus =
-                        false; //prevents flicker effect when windows try to focus and then package editor activates
-                    new DialogueEditor.DialogueEditorWindow(Pcc.GetUExport(conv.Value)).Show();
-                    return;
-                }
-
-                if (Pcc.IsImport(conv.Value))
-                {
-                    ImportEntry convImport = Pcc.GetImport(conv.Value);
-                    string extension = Path.GetExtension(Pcc.FilePath);
-                    string noExtensionPath = Path.ChangeExtension(Pcc.FilePath, null);
-                    string loc_int = Pcc.Game == MEGame.ME1 ? "_LOC_int" : "_LOC_INT";
-                    string convFilePath = noExtensionPath + loc_int + extension;
-                    if (File.Exists(convFilePath))
-                    {
-                        using var convFile = MEPackageHandler.OpenMEPackage(convFilePath);
-                        var convExport = convFile.Exports.FirstOrDefault(x => x.IsA("BioConversation") && x.ObjectName == convImport.ObjectName);
-                        if (convExport != null)
-                        {
-                            AllowWindowRefocus =
-                                false; //prevents flicker effect when windows try to focus and then package editor activates
-                            new DialogueEditor.DialogueEditorWindow(convExport).Show();
-                            return;
-                        }
-                    }
-
-                    using var resolveCache = new PackageCache();
-                    if (EntryImporter.ResolveImport(convImport, resolveCache) is ExportEntry fauxExport)
-                    {
-                        using var convFile = MEPackageHandler.OpenMEPackage(fauxExport.FileRef.FilePath);
-                        if (convFile.TryGetUExport(fauxExport.UIndex, out ExportEntry convExport))
-                        {
-                            AllowWindowRefocus =
-                                false; //prevents flicker effect when windows try to focus and then package editor activates
-                            new DialogueEditor.DialogueEditorWindow(convExport).Show();
-                            return;
-                        }
-                    }
-                }
+                OpenDialogueNavigationTarget(target);
+                return;
             }
 
             MessageBox.Show(this, "Cannot find Conversation!", "Sorry!", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        private void SequencesTree_OpenInDialogueEditor_Click(object sender, RoutedEventArgs e)
+        {
+            ExportEntry targetExport = sender is MenuItem
+            {
+                Parent: ContextMenu
+                {
+                    PlacementTarget: TreeViewItem { DataContext: TreeViewEntry { Entry: ExportEntry entry } }
+                }
+            } ? entry : SelectedItem?.Entry as ExportEntry;
+
+            if (targetExport != null
+                && SequenceDialogueNavigation.TryResolveForSequence(targetExport, out DialogueNavigationTarget target))
+            {
+                OpenDialogueNavigationTarget(target);
+                return;
+            }
+
+            MessageBox.Show(this, "Cannot find Conversation!", "Sorry!", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        private void OpenDialogueNavigationTarget(DialogueNavigationTarget target)
+        {
+            if (!SequenceDialogueNavigation.TryMaterializeConversationExport(target, out ExportEntry convExport, out IMEPackage openedPackage))
+            {
+                MessageBox.Show(this, "Cannot find Conversation!", "Sorry!", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            using (openedPackage)
+            {
+                AllowWindowRefocus = false; //prevents flicker effect when windows try to focus and then sequence editor activates
+                var dialogueEditor = new DialogueEditor.DialogueEditorWindow(convExport, target.NodeExportId);
+                dialogueEditor.Show();
+                dialogueEditor.Activate();
+            }
         }
 
         private void OpenGestureAnimationImporter_Clicked(object sender, RoutedEventArgs e)
