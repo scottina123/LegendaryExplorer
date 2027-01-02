@@ -52,6 +52,43 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="InlineSpeakerActionButtonStyle" TargetType="Button" BasedOn="{StaticResource BorderedButton}">
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="3,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.35"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="SpeakerHeaderToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource BorderedButton}">
+            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="Margin" Value="0,0,4,3"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <ContextMenu x:Key="startnodeContextMenu" Closed="ContextMenu_Closed">
             <MenuItem Header="Add new start node" Command="{Binding StartAddCommand}" CommandParameter="Add" ToolTip="Create a new start node"/>
             <MenuItem Header="Edit" Command="{Binding StartEditCommand}" CommandParameter="Edit" ToolTip="Edit which dialogue entry this node connects to."/>
@@ -1941,7 +1978,7 @@
                         <TabItem x:Name="SpeakerDetailsTab" Header="Speaker Details">
                             <Grid Margin="2">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="320" />
+                                    <ColumnDefinition Width="380" MinWidth="240" />
                                     <ColumnDefinition Width="5" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -1949,47 +1986,128 @@
                                 <Grid Grid.Column="0">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
 
-                                    <Grid Grid.Row="0" Height="30">
+                                    <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,1">
+                                        <Button x:Name="AddSpeakerTopButton"
+                                                Style="{StaticResource SpeakerHeaderToolbarButtonStyle}"
+                                                Command="{Binding AddSpeakerCommand}"
+                                                ToolTip="Add a new speaker to this conversation">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <fa:ImageAwesome Icon="Solid_PlusCircle" Width="13" Height="13" Margin="0,0,5,0"
+                                                                 VerticalAlignment="Center"
+                                                                 Foreground="{DynamicResource IconForegroundBrush}" />
+                                                <TextBlock Text="Add Speaker" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="LocalizeSpeakerFaceFXTopButton"
+                                                Style="{StaticResource SpeakerHeaderToolbarButtonStyle}"
+                                                Command="{Binding LocalizeSpeakerFaceFXCommand}"
+                                                ToolTip="Clones the selected speaker's FaceFX and WwiseEvents under the conversation's package and updates references.">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <fa:ImageAwesome Icon="Solid_TheaterMasks" Width="13" Height="13" Margin="0,0,5,0"
+                                                                 VerticalAlignment="Center"
+                                                                 Foreground="{DynamicResource IconForegroundBrush}" />
+                                                <TextBlock Text="Localize FXA" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ImportSpeakerFaceFXAudioTopButton"
+                                                Style="{StaticResource SpeakerHeaderToolbarButtonStyle}"
+                                                Command="{Binding ImportSpeakerFaceFXAudioCommand}"
+                                                ToolTip="Import audio into the selected speaker's male FaceFX asset and mirror it to the matching female FaceFX asset.">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <fa:ImageAwesome Icon="Solid_FileImport" Width="13" Height="13" Margin="0,0,5,0"
+                                                                 VerticalAlignment="Center"
+                                                                 Foreground="{DynamicResource IconForegroundBrush}" />
+                                                <TextBlock Text="Import Audio" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+
+                                    <Grid Grid.Row="1" Height="30">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="40" />
+                                            <ColumnDefinition Width="36" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="31" />
                                             <ColumnDefinition Width="31" />
                                         </Grid.ColumnDefinitions>
                                         <Label Grid.Column="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">ID</Label>
                                         <Label Grid.Column="1" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">Speaker Tag</Label>
-                                        <Button Name="SpkrUpButton" Command="{Binding SpeakerMoveUpCommand}" CommandParameter="Up" Padding="3" Grid.Column="2" Margin="2">
+                                        <Button Name="SpkrUpButton" Command="{Binding SpeakerMoveUpCommand}" CommandParameter="Up" Padding="3" Grid.Column="2" Margin="2" ToolTip="Move selected speaker up" ToolTipService.ShowOnDisabled="True">
                                             <Button.Content>
                                                 <fa:ImageAwesome Icon="Solid_ArrowCircleUp" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
                                             </Button.Content>
                                         </Button>
-                                        <Button Name="SpkrDownButton" Command="{Binding SpeakerMoveDownCommand}" CommandParameter="Down" Padding="3" Grid.Column="3" Margin="2">
+                                        <Button Name="SpkrDownButton" Command="{Binding SpeakerMoveDownCommand}" CommandParameter="Down" Padding="3" Grid.Column="3" Margin="2" ToolTip="Move selected speaker down" ToolTipService.ShowOnDisabled="True">
                                             <Button.Content>
                                                 <fa:ImageAwesome Icon="Solid_ArrowCircleDown" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
                                             </Button.Content>
                                         </Button>
                                     </Grid>
 
-                                    <ListBox Grid.Row="1" Name="Speakers_ListBox"
+                                    <ListBox Grid.Row="2" Name="Speakers_ListBox"
                                              ItemsSource="{Binding SelectedSpeakerList}"
                                              SelectedItem="{Binding SelectedSpeaker, Mode=TwoWay}"
                                              HorizontalContentAlignment="Stretch"
                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              SelectionChanged="Speakers_ListBox_SelectionChanged"
+                                             PreviewMouseRightButtonDown="Speakers_ListBox_PreviewMouseRightButtonDown"
                                              MouseLeftButtonUp="ListBox_MouseLeftButtonUp">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid Margin="0,0,5,0">
+                                                <Grid Margin="0,1,2,1">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="40" />
+                                                        <ColumnDefinition Width="36" />
                                                         <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding SpeakerID, UpdateSourceTrigger=PropertyChanged}" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" />
+                                                    <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                                               Text="{Binding SpeakerID, UpdateSourceTrigger=PropertyChanged}" />
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}"
+                                                               ToolTip="{Binding DisplayName}" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                        <Button x:Name="InlineRenameSpeakerButton"
+                                                                Style="{StaticResource InlineSpeakerActionButtonStyle}"
+                                                                Command="{Binding DataContext.InlineRenameSpeakerCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip="Rename the speaker's tag"
+                                                                AutomationProperties.Name="Rename Speaker">
+                                                            <fa:ImageAwesome Icon="Solid_PencilAlt" Width="11" Height="11"
+                                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                        </Button>
+                                                        <Button x:Name="InlineCloneSpeakerNodesButton"
+                                                                Style="{StaticResource InlineSpeakerActionButtonStyle}"
+                                                                Command="{Binding DataContext.InlineCloneSpeakerNodesCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                                CommandParameter="{Binding RelativeSource={RelativeSource Self}}"
+                                                                ToolTip="Clone every entry node using this speaker tag, clone each node's sequence, and change the cloned nodes to another speaker tag."
+                                                                AutomationProperties.Name="Clone Nodes and Sequences As">
+                                                            <fa:ImageAwesome Icon="Solid_Clone" Width="11" Height="11"
+                                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                        </Button>
+                                                        <Button x:Name="InlineExtractSpeakerAudioButton"
+                                                                Style="{StaticResource InlineSpeakerActionButtonStyle}"
+                                                                Command="{Binding DataContext.InlineExtractSpeakerAudioCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip="Extract All Audio for Speaker"
+                                                                AutomationProperties.Name="Extract All Audio for Speaker">
+                                                            <fa:ImageAwesome Icon="Solid_FileAudio" Width="11" Height="11"
+                                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                        </Button>
+                                                        <Button x:Name="InlineDeleteSpeakerButton"
+                                                                Style="{StaticResource InlineSpeakerActionButtonStyle}"
+                                                                Command="{Binding DataContext.InlineDeleteSpeakerCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip="Delete Speaker"
+                                                                AutomationProperties.Name="Delete Speaker">
+                                                            <fa:ImageAwesome Icon="Regular_TrashAlt" Width="11" Height="11"
+                                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                        </Button>
+                                                    </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -2004,10 +2122,25 @@
                                         </ListBox.ItemContainerStyle>
                                         <ListBox.ContextMenu>
                                             <ContextMenu>
-                                                <MenuItem Header="Add New Speaker" Command="{Binding AddSpeakerCommand}" />
-                                                <MenuItem Header="Delete Speaker" Command="{Binding DeleteSpeakerCommand}" />
-                                                <MenuItem Header="Rename" Command="{Binding ChangeNameCommand}" ToolTip="Rename the speaker's tag" />
+                                                <MenuItem Header="Add New Speaker" Command="{Binding AddSpeakerCommand}">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Solid_PlusCircle" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="Delete Speaker" Command="{Binding DeleteSpeakerCommand}">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Regular_TrashAlt" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="Rename" Command="{Binding ChangeNameCommand}" ToolTip="Rename the speaker's tag">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Solid_PencilAlt" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
                                                 <MenuItem Header="Clone Nodes and Sequences As..." ToolTip="Clone every entry node using this speaker tag, clone each node's sequence, and change the cloned nodes to another speaker tag.">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Solid_Clone" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
                                                     <MenuItem Header="Above Clone" Command="{Binding CloneSpeakerNodesCommand}" CommandParameter="AboveClone" />
                                                     <MenuItem Header="Below Clone" Command="{Binding CloneSpeakerNodesCommand}" CommandParameter="BelowClone" />
                                                     <MenuItem Header="Top of List" Command="{Binding CloneSpeakerNodesCommand}" CommandParameter="TopOfList" />
@@ -2020,8 +2153,16 @@
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                                 <Separator />
-                                                <MenuItem Header="Localize Speaker FaceFX" Command="{Binding LocalizeSpeakerFaceFXCommand}" ToolTip="Clones the speaker's FaceFX and WwiseEvents under the conversation's package and updates references." />
-                                                <MenuItem Header="Import Audio into Male/Female FaceFX Assets" Command="{Binding ImportSpeakerFaceFXAudioCommand}" ToolTip="Import audio into this speaker's male FaceFX asset and mirror it to the matching female FaceFX asset." />
+                                                <MenuItem Header="Localize Speaker FaceFX" Command="{Binding LocalizeSpeakerFaceFXCommand}" ToolTip="Clones the speaker's FaceFX and WwiseEvents under the conversation's package and updates references.">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Solid_TheaterMasks" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="Import Audio into Male/Female FaceFX Assets" Command="{Binding ImportSpeakerFaceFXAudioCommand}" ToolTip="Import audio into this speaker's male FaceFX asset and mirror it to the matching female FaceFX asset.">
+                                                    <MenuItem.Icon>
+                                                        <fa:ImageAwesome Icon="Solid_FileImport" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
                                             </ContextMenu>
                                         </ListBox.ContextMenu>
                                     </ListBox>

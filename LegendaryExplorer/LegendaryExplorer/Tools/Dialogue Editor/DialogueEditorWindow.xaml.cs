@@ -820,6 +820,10 @@ namespace LegendaryExplorer.DialogueEditor
         public ICommand DeleteSpeakerCommand { get; set; }
         public ICommand ChangeNameCommand { get; set; }
         public ICommand CloneSpeakerNodesCommand { get; set; }
+        public ICommand InlineRenameSpeakerCommand { get; set; }
+        public ICommand InlineCloneSpeakerNodesCommand { get; set; }
+        public ICommand InlineExtractSpeakerAudioCommand { get; set; }
+        public ICommand InlineDeleteSpeakerCommand { get; set; }
         public ICommand ChangeLineSizeCommand { get; set; }
         public ICommand StartUpCommand { get; set; }
         public ICommand StartDownCommand { get; set; }
@@ -1315,10 +1319,14 @@ namespace LegendaryExplorer.DialogueEditor
             OpenInCommand = new RelayCommand(OpenInAction, CanOpenIn);
             SpeakerMoveUpCommand = new RelayCommand(SpeakerMoveAction, SpkrCanMoveUp);
             SpeakerMoveDownCommand = new RelayCommand(SpeakerMoveAction, SpkrCanMoveDown);
-            AddSpeakerCommand = new GenericCommand(SpeakerAdd);
+            AddSpeakerCommand = new GenericCommand(SpeakerAdd, () => SelectedConv != null && Pcc != null);
             DeleteSpeakerCommand = new GenericCommand(SpeakerDelete, HasActiveSpkr);
             ChangeNameCommand = new GenericCommand(SpeakerGoToName, HasActiveSpkr);
             CloneSpeakerNodesCommand = new RelayCommand(CloneSpeakerNodes, CanCloneSpeakerNodes);
+            InlineRenameSpeakerCommand = new RelayCommand(InlineRenameSpeaker, CanModifySpeakerRow);
+            InlineCloneSpeakerNodesCommand = new RelayCommand(OpenInlineCloneSpeakerNodesMenu, CanOpenInlineCloneSpeakerNodesMenu);
+            InlineExtractSpeakerAudioCommand = new RelayCommand(InlineExtractSpeakerAudio, CanExtractSpeakerRowAudio);
+            InlineDeleteSpeakerCommand = new RelayCommand(InlineDeleteSpeaker, CanModifySpeakerRow);
             ChangeLineSizeCommand = new RelayCommand(ChangeLineSize);
             StartUpCommand = new RelayCommand(StartMoveAction, StartCanMoveUp);
             StartDownCommand = new RelayCommand(StartMoveAction, StartCanMoveDown);
@@ -1355,7 +1363,7 @@ namespace LegendaryExplorer.DialogueEditor
             ForceRefreshCommand = new RelayCommand(ForceRefresh, _ => Pcc != null);
             GenerateBlankBioConversationCommand = new GenericCommand(GenerateBlankBioConversation, CanGenerateBlankBioConversation);
             ExtractSpeakerAudioCommand = new GenericCommand(ExtractSpeakerAudio, () => SelectedSpeaker != null && SelectedSpeaker.SpeakerID >= -2);
-            LocalizeSpeakerFaceFXCommand = new GenericCommand(() => DialogueEditorExperimentsS.LocalizeSpeakerFaceFX(this), () => SelectedSpeaker != null && SelectedConv != null);
+            LocalizeSpeakerFaceFXCommand = new GenericCommand(() => DialogueEditorExperimentsS.LocalizeSpeakerFaceFX(this), () => SelectedSpeaker != null && SelectedSpeaker.SpeakerID >= -2 && SelectedConv != null);
             ImportSpeakerFaceFXAudioCommand = new RelayCommand(ImportSpeakerFaceFXAudio, CanImportSpeakerFaceFXAudio);
             BulkEditInterpGroupsCommand = new GenericCommand(OpenBulkInterpEditor, LineHasInterpData);
         }
@@ -7881,6 +7889,131 @@ namespace LegendaryExplorer.DialogueEditor
                 graphEditor?.Refresh();
             }
         }
+
+        private void Speakers_ListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject source)
+            {
+                return;
+            }
+
+            while (source is not ListBoxItem && source != null)
+            {
+                source = source is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                    ? System.Windows.Media.VisualTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
+            }
+
+            if (source is ListBoxItem item)
+            {
+                item.IsSelected = true;
+                item.Focus();
+            }
+        }
+
+        private bool SelectSpeaker(SpeakerExtended speaker)
+        {
+            if (speaker == null || SelectedConv == null)
+            {
+                return false;
+            }
+
+            int index = SelectedSpeakerList.IndexOf(speaker);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            SelectedSpeaker = speaker;
+            if (Speakers_ListBox != null && Speakers_ListBox.SelectedIndex != index)
+            {
+                Speakers_ListBox.SelectedIndex = index;
+            }
+
+            return true;
+        }
+
+        private bool CanModifySpeakerRow(object param)
+        {
+            return SelectedConv != null && param is SpeakerExtended speaker && speaker.SpeakerID >= 0;
+        }
+
+        private bool CanExtractSpeakerRowAudio(object param)
+        {
+            return SelectedConv != null && param is SpeakerExtended speaker && speaker.SpeakerID >= -2;
+        }
+
+        private void InlineRenameSpeaker(object param)
+        {
+            if (param is not SpeakerExtended speaker || speaker.SpeakerID < 0 || !SelectSpeaker(speaker))
+            {
+                return;
+            }
+
+            TextBox_Speaker_Name.IsEnabled = true;
+            SpeakerGoToName();
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SpeakerGoToName));
+        }
+
+        private bool CanOpenInlineCloneSpeakerNodesMenu(object param)
+        {
+            SpeakerExtended speaker = param switch
+            {
+                SpeakerExtended directSpeaker => directSpeaker,
+                FrameworkElement { DataContext: SpeakerExtended elementSpeaker } => elementSpeaker,
+                _ => null
+            };
+            return CanCloneSpeakerNodesForSpeaker(speaker);
+        }
+
+        internal ContextMenu BuildCloneSpeakerNodesContextMenu(FrameworkElement anchor)
+        {
+            var menu = new ContextMenu
+            {
+                PlacementTarget = anchor,
+                Placement = PlacementMode.Bottom,
+                DataContext = this
+            };
+            menu.Items.Add(new MenuItem { Header = "Above Clone", Command = CloneSpeakerNodesCommand, CommandParameter = "AboveClone" });
+            menu.Items.Add(new MenuItem { Header = "Below Clone", Command = CloneSpeakerNodesCommand, CommandParameter = "BelowClone" });
+            menu.Items.Add(new MenuItem { Header = "Top of List", Command = CloneSpeakerNodesCommand, CommandParameter = "TopOfList" });
+            menu.Items.Add(new MenuItem { Header = "Bottom of List", Command = CloneSpeakerNodesCommand, CommandParameter = "BottomOfList" });
+            return menu;
+        }
+
+        private void OpenInlineCloneSpeakerNodesMenu(object param)
+        {
+            if (param is not FrameworkElement anchor
+                || anchor.DataContext is not SpeakerExtended speaker
+                || !CanCloneSpeakerNodesForSpeaker(speaker)
+                || !SelectSpeaker(speaker))
+            {
+                return;
+            }
+
+            ContextMenu menu = BuildCloneSpeakerNodesContextMenu(anchor);
+            menu.IsOpen = true;
+        }
+
+        private void InlineExtractSpeakerAudio(object param)
+        {
+            if (param is not SpeakerExtended speaker || speaker.SpeakerID < -2 || !SelectSpeaker(speaker))
+            {
+                return;
+            }
+
+            ExtractSpeakerAudio();
+        }
+
+        private void InlineDeleteSpeaker(object param)
+        {
+            if (param is not SpeakerExtended speaker || speaker.SpeakerID < 0 || !SelectSpeaker(speaker))
+            {
+                return;
+            }
+
+            SpeakerDelete();
+        }
         private void RemapConversationSpeakerIndices(IReadOnlyDictionary<int, int> oldToNewSpeakerId)
         {
             if (SelectedConv == null || oldToNewSpeakerId == null || oldToNewSpeakerId.Count == 0)
@@ -8879,13 +9012,18 @@ namespace LegendaryExplorer.DialogueEditor
                 .ToList();
         }
 
-        private bool CanCloneSpeakerNodes(object obj)
+        private bool CanCloneSpeakerNodesForSpeaker(SpeakerExtended speaker)
         {
             return Pcc != null
                 && SelectedConv != null
-                && SelectedSpeaker != null
-                && SelectedSpeaker.SpeakerID >= -2
-                && SelectedConv.EntryList.Any(node => node.SpeakerIndex == SelectedSpeaker.SpeakerID && node.InterpData != null);
+                && speaker != null
+                && speaker.SpeakerID >= -2
+                && SelectedConv.EntryList.Any(node => node.SpeakerIndex == speaker.SpeakerID && node.InterpData != null);
+        }
+
+        private bool CanCloneSpeakerNodes(object obj)
+        {
+            return CanCloneSpeakerNodesForSpeaker(SelectedSpeaker);
         }
 
         private void CloneSpeakerNodes(object obj)

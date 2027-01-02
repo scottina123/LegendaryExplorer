@@ -543,6 +543,121 @@ public class DialogueEditorRegressionTests
         return conv;
     }
 
+    [STATestMethod]
+    public void SpeakerPanel_TopToolbarInlineButtonsAndContextMenu_ExposeAndRouteSpeakerActions()
+    {
+        InitializeApplication();
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("DiagSpeakerPanel.pcc", MEGame.LE3);
+        IEntry interpDataClass = package.GetEntryOrAddImport("Engine.InterpData", "Class", "Core");
+        var interpData = new ExportEntry(package, null, "InterpData_0") { Class = interpDataClass };
+        package.AddExport(interpData);
+        IEntry faceFxClass = package.GetEntryOrAddImport("Engine.FaceFXAnimSet", "Class", "Core");
+        var maleFaceFx = new ExportEntry(package, null, "SpeakerA_M") { Class = faceFxClass };
+        package.AddExport(maleFaceFx);
+
+        ConversationExtended conv = CreateConversation(
+            package,
+            starts: [0],
+            speakers: ["SpeakerA", "SpeakerB"],
+            entries: [(0, [])],
+            replies: []);
+        conv.EntryList[0].InterpData = interpData;
+
+        DialogueEditorWindow editor = CreateEditor(package, conv);
+        try
+        {
+            var addSpeakerButton = (Button)editor.FindName("AddSpeakerTopButton");
+            var localizeButton = (Button)editor.FindName("LocalizeSpeakerFaceFXTopButton");
+            var importAudioButton = (Button)editor.FindName("ImportSpeakerFaceFXAudioTopButton");
+            var speakersListBox = (ListBox)editor.FindName("Speakers_ListBox");
+            var speakerNameBox = (TextBox)editor.FindName("TextBox_Speaker_Name");
+
+            Assert.IsNotNull(addSpeakerButton);
+            Assert.IsNotNull(localizeButton);
+            Assert.IsNotNull(importAudioButton);
+            Assert.AreSame(editor.AddSpeakerCommand, addSpeakerButton.Command);
+            Assert.AreSame(editor.LocalizeSpeakerFaceFXCommand, localizeButton.Command);
+            Assert.AreSame(editor.ImportSpeakerFaceFXAudioCommand, importAudioButton.Command);
+
+            // Verify all right-click context menu items remain present
+            Assert.IsNotNull(speakersListBox.ContextMenu);
+            MenuItem[] contextItems = speakersListBox.ContextMenu.Items.OfType<MenuItem>().ToArray();
+            CollectionAssert.AreEquivalent(
+                new[]
+                {
+                    "Add New Speaker",
+                    "Delete Speaker",
+                    "Rename",
+                    "Clone Nodes and Sequences As...",
+                    "Extract All Audio for Speaker",
+                    "Localize Speaker FaceFX",
+                    "Import Audio into Male/Female FaceFX Assets"
+                },
+                contextItems.Select(m => (string)m.Header).ToArray());
+
+            MenuItem cloneSubMenu = contextItems.Single(m => (string)m.Header == "Clone Nodes and Sequences As...");
+            CollectionAssert.AreEqual(
+                new[] { "AboveClone", "BelowClone", "TopOfList", "BottomOfList" },
+                cloneSubMenu.Items.OfType<MenuItem>().Select(m => (string)m.CommandParameter).ToArray());
+
+            SpeakerExtended owner = editor.SelectedSpeakerList.Single(s => s.SpeakerID == -1);
+            SpeakerExtended player = editor.SelectedSpeakerList.Single(s => s.SpeakerID == -2);
+            SpeakerExtended speakerA = editor.SelectedSpeakerList.Single(s => s.SpeakerID == 0);
+            SpeakerExtended speakerB = editor.SelectedSpeakerList.Single(s => s.SpeakerID == 1);
+            speakerA.FaceFX_Male = maleFaceFx;
+
+            // Top button command eligibility
+            Assert.IsTrue(editor.AddSpeakerCommand.CanExecute(null));
+            editor.SelectedSpeaker = speakerA;
+            Assert.IsTrue(editor.LocalizeSpeakerFaceFXCommand.CanExecute(null));
+            Assert.IsTrue(editor.ImportSpeakerFaceFXAudioCommand.CanExecute(null));
+            editor.SelectedSpeaker = speakerB;
+            Assert.IsFalse(editor.ImportSpeakerFaceFXAudioCommand.CanExecute(null));
+
+            // Inline per-speaker command eligibility
+            Assert.IsFalse(editor.InlineRenameSpeakerCommand.CanExecute(owner));
+            Assert.IsFalse(editor.InlineRenameSpeakerCommand.CanExecute(player));
+            Assert.IsTrue(editor.InlineRenameSpeakerCommand.CanExecute(speakerA));
+            Assert.IsTrue(editor.InlineRenameSpeakerCommand.CanExecute(speakerB));
+
+            Assert.IsFalse(editor.InlineDeleteSpeakerCommand.CanExecute(owner));
+            Assert.IsFalse(editor.InlineDeleteSpeakerCommand.CanExecute(player));
+            Assert.IsTrue(editor.InlineDeleteSpeakerCommand.CanExecute(speakerA));
+            Assert.IsTrue(editor.InlineDeleteSpeakerCommand.CanExecute(speakerB));
+
+            Assert.IsTrue(editor.InlineExtractSpeakerAudioCommand.CanExecute(owner));
+            Assert.IsTrue(editor.InlineExtractSpeakerAudioCommand.CanExecute(player));
+            Assert.IsTrue(editor.InlineExtractSpeakerAudioCommand.CanExecute(speakerA));
+            Assert.IsTrue(editor.InlineExtractSpeakerAudioCommand.CanExecute(speakerB));
+
+            var cloneButtonA = new Button { DataContext = speakerA };
+            var cloneButtonB = new Button { DataContext = speakerB };
+            Assert.IsTrue(editor.InlineCloneSpeakerNodesCommand.CanExecute(cloneButtonA));
+            Assert.IsFalse(editor.InlineCloneSpeakerNodesCommand.CanExecute(cloneButtonB));
+
+            // Inline rename selects the clicked row even when another row was previously selected
+            speakersListBox.SelectedItem = owner;
+            FlushDispatcher();
+            Assert.AreSame(owner, editor.SelectedSpeaker);
+            editor.InlineRenameSpeakerCommand.Execute(speakerB);
+            FlushDispatcher();
+            Assert.AreSame(speakerB, editor.SelectedSpeaker);
+            Assert.IsTrue(speakerNameBox.IsEnabled);
+
+            // Inline clone popup menu contains all 4 placement options
+            ContextMenu inlineCloneMenu = editor.BuildCloneSpeakerNodesContextMenu(cloneButtonA);
+            MenuItem[] inlineCloneItems = inlineCloneMenu.Items.OfType<MenuItem>().ToArray();
+            CollectionAssert.AreEqual(
+                new[] { "AboveClone", "BelowClone", "TopOfList", "BottomOfList" },
+                inlineCloneItems.Select(m => (string)m.CommandParameter).ToArray());
+            Assert.IsTrue(inlineCloneItems.All(m => ReferenceEquals(m.Command, editor.CloneSpeakerNodesCommand)));
+        }
+        finally
+        {
+            CloseEditor(editor);
+        }
+    }
+
     private static DialogueEditorWindow CreateEditor(IMEPackage package, ConversationExtended conversation)
     {
         var editor = (DialogueEditorWindow)Activator.CreateInstance(
