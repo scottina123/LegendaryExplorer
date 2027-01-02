@@ -156,9 +156,29 @@ public partial class LevelEditor
         {
             if (ActorCreation.AssetKindOf(className) is { } assetKind)
             {
-                asset = pickInUse = PickAsset(new AssetPickRequest($"The new {className}'s {AssetPicking.NameOf(assetKind)}", placementFile.Package, assetKind));
-                //(the scene may have become busy, or the file read-only, while the dialog was open)
-                if (asset is null || !CanMutateScene || ActorCreation.FileRefusal(placementFile) is not null) return;
+                if (className == "Emitter" && assetKind == AssetDatabase.AssetKind.ParticleSystem)
+                {
+                    var choice = Tools.VfxCreator.UI.CreateEmitterChoiceDialog.Prompt(this);
+                    if (choice == Tools.VfxCreator.UI.CreateEmitterWorkflowChoice.Cancel) return;
+                    if (choice == Tools.VfxCreator.UI.CreateEmitterWorkflowChoice.VfxCreator)
+                    {
+                        ExportEntry createdPsys = Tools.VfxCreator.UI.VfxCreatorWindow.OpenForAssignment(
+                            this, placementFile.Package, commitButtonText: "Create & Place Emitter");
+                        if (createdPsys is null || !CanMutateScene || ActorCreation.FileRefusal(placementFile) is not null) return;
+                        asset = pickInUse = AssetReference.To(createdPsys);
+                    }
+                    else
+                    {
+                        asset = pickInUse = PickAsset(new AssetPickRequest($"The new {className}'s {AssetPicking.NameOf(assetKind)}", placementFile.Package, assetKind));
+                        if (asset is null || !CanMutateScene || ActorCreation.FileRefusal(placementFile) is not null) return;
+                    }
+                }
+                else
+                {
+                    asset = pickInUse = PickAsset(new AssetPickRequest($"The new {className}'s {AssetPicking.NameOf(assetKind)}", placementFile.Package, assetKind));
+                    //(the scene may have become busy, or the file read-only, while the dialog was open)
+                    if (asset is null || !CanMutateScene || ActorCreation.FileRefusal(placementFile) is not null) return;
+                }
             }
             CancelViewportDrag();
             EndPlacement(release: false);

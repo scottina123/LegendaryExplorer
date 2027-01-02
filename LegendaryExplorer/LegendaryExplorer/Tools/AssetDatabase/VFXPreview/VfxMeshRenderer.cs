@@ -561,9 +561,10 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                     }
                     var constants = new MeshConstants
                     {
-                        Projection = context.Camera.ProjectionMatrix,
-                        View = context.Camera.ViewMatrix,
-                        Model = model,
+                        // Transposed: the shader reads its matrices column by column
+                        Projection = Matrix4x4.Transpose(context.Camera.ProjectionMatrix),
+                        View = Matrix4x4.Transpose(context.Camera.ViewMatrix),
+                        Model = Matrix4x4.Transpose(model),
                         ParticleColor = particle.Color,
                         TintAndClip = new Vector4(
                             section.Material.EmissiveTint.X,

@@ -101,6 +101,12 @@ public partial class MeshRenderContext
             cacheRefShader: (game, id, shader) => RefShaderCache.TryAdd((game, id), shader));
     }
 
+    /// <summary>A package's shader cache has been written to: reads it again the next time a material needs it.</summary>
+    internal void ForgetShaderCache(IMEPackage package)
+    {
+        lock (SeekFreeShaderCaches) SeekFreeShaderCaches.Remove(package);
+    }
+
     /// <summary>
     /// Render meshes with the game's shaders. Materials that can't be rendered with them fall back to LEX's shader.
     /// Only applies to meshes made of <see cref="LEVertex"/>.

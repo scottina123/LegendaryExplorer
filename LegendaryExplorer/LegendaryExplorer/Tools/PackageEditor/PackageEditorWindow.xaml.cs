@@ -604,6 +604,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateStaticMeshActorCommand { get; set; }
         public ICommand CreateInterpActorCommand { get; set; }
         public ICommand CreateEmitterCommand { get; set; }
+        public ICommand CreateParticleSystemCommand { get; set; }
         public ICommand CreateDecalActorCommand { get; set; }
         public ICommand CreateLensFlareSourceCommand { get; set; }
         public ICommand CreatePointOfInterestCommand { get; set; }
@@ -738,7 +739,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateMorphCommand = new GenericCommand(CreateMorph, () => Pcc?.Game is MEGame.LE1 or MEGame.LE2 or MEGame.LE3);
             CreateStaticMeshActorCommand = new GenericCommand(() => CreateActorInPackage("StaticMeshActor"), IsLoadedPackageME);
             CreateInterpActorCommand = new GenericCommand(() => CreateActorInPackage("InterpActor"), IsLoadedPackageME);
-            CreateEmitterCommand = new GenericCommand(() => CreateActorInPackage("Emitter"), IsLoadedPackageME);
+            CreateEmitterCommand = new GenericCommand(CreateEmitterWithChoice, IsLoadedPackageME);
+            CreateParticleSystemCommand = new GenericCommand(CreateParticleSystemWithVfxCreator, IsLoadedPackageME);
             CreateDecalActorCommand = new GenericCommand(() => CreateActorInPackage("DecalActor"), IsLoadedPackageME);
             CreateLensFlareSourceCommand = new GenericCommand(() => CreateActorInPackage("LensFlareSource"), () => Pcc != null && ActorCreator.IsSupportedLensFlareSource(Pcc.Game));
             CreatePointOfInterestCommand = new GenericCommand(() => CreateActorInPackage("SFXPointOfInterest"), () => Pcc != null && Pcc.Game.IsGame3());
@@ -1474,6 +1476,57 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return firstLevel;
             }
             return TryGetSelectedExport(out ExportEntry fallbackExport) ? fallbackExport : null;
+        }
+
+        private void CreateEmitterWithChoice()
+        {
+            if (Pcc is null) return;
+            var choice = Tools.VfxCreator.UI.CreateEmitterChoiceDialog.Prompt(this);
+            if (choice == Tools.VfxCreator.UI.CreateEmitterWorkflowChoice.Cancel) return;
+
+            if (choice == Tools.VfxCreator.UI.CreateEmitterWorkflowChoice.UseExistingVfx)
+            {
+                CreateActorInPackage("Emitter");
+                return;
+            }
+
+            ExportEntry createdPsys = Tools.VfxCreator.UI.VfxCreatorWindow.OpenForAssignment(
+                this, Pcc, commitButtonText: "Create ParticleSystem & Emitter");
+            if (createdPsys is null) return;
+
+            ExportEntry parent = ResolveLevelActorParent();
+            bool addToLevelActors = parent?.ClassName == "Level";
+            try
+            {
+                using var cache = new PackageCache();
+                using var scope = PackageEditScope.Begin(Pcc);
+                ExportEntry actor = ActorCreator.CreateEmitter(
+                    Pcc,
+                    parent,
+                    particleSystem: createdPsys,
+                    addToLevelActors: addToLevelActors,
+                    componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "Emitter", componentProperty: "ParticleSystemComponent", cache: cache),
+                    cache: cache);
+                scope.Complete();
+                GoToNumber(actor.UIndex);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Created ParticleSystem {createdPsys.InstancedFullPath}, but failed to create Emitter actor:\n\n{ex.Message}",
+                    "Create Emitter", MessageBoxButton.OK, MessageBoxImage.Warning);
+                GoToNumber(createdPsys.UIndex);
+            }
+        }
+
+        private void CreateParticleSystemWithVfxCreator()
+        {
+            if (Pcc is null) return;
+            ExportEntry createdPsys = Tools.VfxCreator.UI.VfxCreatorWindow.OpenForAssignment(
+                this, Pcc, commitButtonText: "Create in Package");
+            if (createdPsys is not null)
+            {
+                GoToNumber(createdPsys.UIndex);
+            }
         }
 
         private bool CreateActorInPackage(string className, ExportEntry explicitParent = null)
@@ -2317,6 +2370,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     if (MaterialEditor.MaterialGraphDocument.Supports(exp))
                     {
                         MaterialEditor.MaterialEditorWindow.Open(exp);
+                    }
+                    break;
+                case PackageEditorOpenInTools.VfxCreatorTool:
+                    if (ParticleSystemExportLoader.ResolveParticleSystemEntry(exp) is ExportEntry psysTarget)
+                    {
+                        ShowAndActivateTool(Tools.VfxCreator.UI.VfxCreatorWindow.OpenStandalone(Pcc, psysTarget, this, emitter: exp == psysTarget ? null : exp));
                     }
                     break;
                 case PackageEditorOpenInTools.SFXGalaxyEditorTool:
@@ -11106,6 +11165,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     break;
                 case "MaterialEditor":
                     MaterialEditorWindow.Open(Pcc);
+                    break;
+                case "VfxCreator":
+                    ShowAndActivateTool(Tools.VfxCreator.UI.VfxCreatorWindow.OpenStandalone(Pcc, owner: this));
                     break;
                 case "Meshplorer":
                     var meshplorer = new MeshplorerWindow();

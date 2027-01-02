@@ -52,6 +52,7 @@ public static class PackageEditorOpenInTools
     public const string LevelEditorTool = "LevelEditor";
     public const string SFXGalaxyEditorTool = "SFXGalaxyEditor";
     public const string MaterialEditorTool = "MaterialEditor";
+    public const string VfxCreatorTool = "VfxCreator";
 
     private static readonly ExportOpenInToolAction[] AllActions =
     [
@@ -69,6 +70,7 @@ public static class PackageEditorOpenInTools
         new(LevelEditorTool, "Open in Level Editor", "iconLevelEditor"),
         new(SFXGalaxyEditorTool, "Open in SFXGalaxy Editor", "iconSFXGalaxyEditor"),
         new(MaterialEditorTool, "Open in Material Editor", "iconMaterialEditor16"),
+        new(VfxCreatorTool, "Open in VFX Creator", "iconMaterialEditor16"),
     ];
 
     public static bool CanOpenExportIn(ExportEntry export, string toolName)
@@ -96,6 +98,7 @@ public static class PackageEditorOpenInTools
                                || (export.ClassName is "StaticMeshComponent" && export.Parent?.ClassName is "StaticMeshCollectionActor"),
             SFXGalaxyEditorTool => TryGetSFXGalaxyEditorTargetExport(export, out _),
             MaterialEditorTool => MaterialGraphDocument.Supports(export),
+            VfxCreatorTool => ParticleSystemExportLoader.ResolveParticleSystemEntry(export) is ExportEntry,
             _ => false
         };
     }

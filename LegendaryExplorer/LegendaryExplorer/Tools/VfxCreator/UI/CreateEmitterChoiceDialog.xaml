@@ -1,0 +1,33 @@
+<bases:TrackingNotifyPropertyChangedWindowBase x:Class="LegendaryExplorer.Tools.VfxCreator.UI.CreateEmitterChoiceDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
+        Title="Create Emitter"
+        Width="440" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False">
+    <StackPanel Margin="16">
+        <TextBlock Text="Choose how to configure the new Emitter's particle effect:" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,12"/>
+
+        <Button x:Name="UseExistingButton" Click="UseExisting_Click" HorizontalContentAlignment="Left" Padding="12,10" Margin="0,0,0,8">
+            <StackPanel>
+                <TextBlock Text="Use Existing VFX" FontWeight="SemiBold" FontSize="13"/>
+                <TextBlock Text="Select and assign an existing ParticleSystem using the standard workflow."
+                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                           FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Button>
+
+        <Button x:Name="OpenVfxCreatorButton" Click="VfxCreator_Click" HorizontalContentAlignment="Left" Padding="12,10" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="VFX Creator" FontWeight="SemiBold" FontSize="13"/>
+                <TextBlock Text="Create a custom particle effect from scratch or environmental presets, complete with procedural textures and materials."
+                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                           FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Button>
+
+        <Button Content="Cancel" Width="82" HorizontalAlignment="Right" IsCancel="True" Padding="8,4"/>
+    </StackPanel>
+</bases:TrackingNotifyPropertyChangedWindowBase>

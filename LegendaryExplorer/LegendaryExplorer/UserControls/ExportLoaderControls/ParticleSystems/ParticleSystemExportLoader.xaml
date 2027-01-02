@@ -12,12 +12,20 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <CheckBox x:Name="VfxPreviewEnabledCheckBox"
-                  Content="Enable preview"
-                  IsChecked="False"
-                  Margin="6,4"
-                  Checked="VfxPreviewEnabled_Changed"
-                  Unchecked="VfxPreviewEnabled_Changed"/>
+        <DockPanel Margin="6,4">
+            <Button x:Name="EditInVfxCreatorButton"
+                    DockPanel.Dock="Right"
+                    Content="Edit in VFX Creator…"
+                    Padding="8,2"
+                    Click="EditInVfxCreator_Click"
+                    ToolTip="Open this ParticleSystem in the VFX Creator"/>
+            <CheckBox x:Name="VfxPreviewEnabledCheckBox"
+                      Content="Enable preview"
+                      IsChecked="False"
+                      VerticalAlignment="Center"
+                      Checked="VfxPreviewEnabled_Changed"
+                      Unchecked="VfxPreviewEnabled_Changed"/>
+        </DockPanel>
         <vfxPreview:VfxPreviewControl x:Name="VfxPreview" Grid.Row="1"/>
     </Grid>
 </exportLoaderControls:ExportLoaderControl>

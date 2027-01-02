@@ -332,6 +332,32 @@ public partial class LevelEditor
             contextMenu.Items.Add(morphEditorItem);
         }
 
+        if (actor is EmitterActorProxy && actorExport is not null)
+        {
+            ExportEntry psys = ParticleSystemExportLoader.ResolveParticleSystem(actorExport, RenderContext.PackageCache);
+            var vfxItem = new MenuItem
+            {
+                Header = psys is not null ? "Edit VFX in VFX Creator..." : "Create VFX in VFX Creator...",
+                IsEnabled = canEdit
+            };
+            vfxItem.Click += (_, _) =>
+            {
+                ExportEntry target = Tools.VfxCreator.UI.VfxCreatorWindow.OpenForAssignment(
+                    this, actorExport.FileRef, existingParticleSystem: psys, commitButtonText: "Apply VFX", emitter: actorExport);
+                if (target is not null)
+                {
+                    IEntry comp = actorExport.GetProperty<ObjectProperty>("ParticleSystemComponent")?.ResolveToEntry(actorExport.FileRef)
+                                  ?? actorExport.GetChildren<ExportEntry>().FirstOrDefault(c => c.IsA("ParticleSystemComponent"));
+                    if (comp is ExportEntry pscExport)
+                    {
+                        pscExport.WriteProperty(new ObjectProperty(target.UIndex, "Template"));
+                    }
+                    RenderContext.VfxRenderer?.Invalidate(actorExport.FileRef, [target.UIndex]);
+                }
+            };
+            contextMenu.Items.Add(vfxItem);
+        }
+
         // Lights: their channels, shadows and Enabled are edited through upstream's EditableLight (undoable, committed with the other changes)
         PropertyCollection lightingTargetProps = null;
         if (actor is ILightProxy { Light: { } light })

@@ -22,7 +22,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.VFXPreview;
 /// MSAA scene color, which its resolve tonemaps. Soft particles and depth-biased materials sample a copy of the scene depth
 /// (<see cref="MeshRenderContext.CopySceneDepthForEffects"/>), taken after the opaque effects and actor have drawn.
 /// </summary>
-public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateProvider
+public class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateProvider
 {
 
     private sealed class ActorMeshResources : IDisposable
@@ -207,9 +207,14 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     public override void Update(float timestep)
     {
         base.Update(timestep);
-        Simulation.Tick(timestep);
-        TryAutoFrame();
+        TickSimulation(timestep);
+        if (FitsEffectToGrid) TryAutoFrame();
     }
+
+    protected virtual void TickSimulation(float timestep) => Simulation.Tick(timestep);
+
+    /// <summary>Whether the effect is scaled to fit the grid, and the camera framed on it. An editor shows it at its own size and leaves the camera alone</summary>
+    protected virtual bool FitsEffectToGrid => true;
 
     public void LoadActorMesh(PreviewActorModelComponent component, ExportEntry skeletalMeshExport)
     {
@@ -458,6 +463,16 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         TextureCache?.ExpungeStaleCacheItems();
         ApplyActorMaterialEffects();
         Focus();
+    }
+
+    /// <summary>Draws an edited effect, or the same one with other materials or meshes, without moving the camera or restarting a simulation that has it.</summary>
+    protected void LoadEdited(VfxPreviewDefinition definition)
+    {
+        if (Simulation.Definition != definition) Simulation.Load(definition);
+        RuntimeWarning = definition.Warnings.Count == 0 ? null : string.Join(Environment.NewLine, definition.Warnings.Distinct());
+        ErrorText = null;
+        RefreshTextures();
+        TextureCache?.ExpungeStaleCacheItems();
     }
 
     public void Unload()
@@ -1237,7 +1252,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     private static bool IsSupportedParticleTexture(IEntry texture) =>
         texture?.ClassName is "Texture2D" or "TextureFlipBook";
 
-    private static IEntry SelectParticleTexture(IEnumerable<IEntry> textures, ExportEntry material)
+    internal static IEntry SelectParticleTexture(IEnumerable<IEntry> textures, ExportEntry material)
     {
         string materialName = material.ObjectName.Name.Replace("M_", string.Empty, StringComparison.OrdinalIgnoreCase);
         List<IEntry> candidates = textures.ToList();
@@ -1609,6 +1624,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         {
             case RenderPass.Base:
                 DrawHelpers();
+                RenderSceneMeshes();
                 RenderActor(RenderPass.Base);
                 SubmitOpaqueAndQueueBlendedEmitters();
                 break;
@@ -2075,7 +2091,12 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         return particles;
     }
 
-    private void DrawHelpers()
+    /// <summary>Draws opaque meshes of a derived preview's own, before the effect</summary>
+    protected virtual void RenderSceneMeshes()
+    {
+    }
+
+    protected virtual void DrawHelpers()
     {
         const float gridHalfExtent = VfxPreviewDefinition.PreviewGridHalfExtent;
         if (ShowGroundPlane)

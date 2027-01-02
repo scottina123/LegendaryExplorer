@@ -602,6 +602,20 @@ public static class ToolSet
         });
         set.Add(new Tool
         {
+            name = "VFX Creator",
+            Abbreviation = "vfx",
+            type = typeof(Tools.VfxCreator.UI.VfxCreatorWindow),
+            icon = Application.Current.FindResource("iconMaterialEditor") as ImageSource,
+            open = () =>
+            {
+                (new Tools.VfxCreator.UI.VfxCreatorWindow()).Show();
+            },
+            tags = ["developer", "vfx", "particle", "particlesystem", "emitter", "fx", "procedural", "texture", "flipbook"],
+            category = "Meshes + Textures",
+            description = "VFX Creator builds custom game-compatible particle systems from scratch or 80+ environmental presets with a real-time 3D preview, procedural texture & flipbook generator, timeline, and curve editor.",
+        });
+        set.Add(new Tool
+        {
             name = "Animation Importer/Exporter",
             Abbreviation = "ani",
             type = typeof(AnimationImporterExporterWindow),

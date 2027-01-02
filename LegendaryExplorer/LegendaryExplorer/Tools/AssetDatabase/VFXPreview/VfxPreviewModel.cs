@@ -96,7 +96,7 @@ public enum VfxMeshCameraFacing
 /// </summary>
 public sealed class VfxMeshEmitterDefinition
 {
-    public IEntry Mesh { get; init; }
+    public IEntry Mesh { get; set; }
     /// <summary>ParticleModuleTypeDataMesh.Pitch/Yaw/Roll, in degrees.</summary>
     public Vector3 PreRotation { get; init; }
     public bool CameraFacing { get; init; }
@@ -476,7 +476,7 @@ public sealed class VfxEmitterDefinition
     public float RandomImageTime { get; init; }
     public int RandomImageChanges { get; init; }
     public IVfxDistribution<float> SubImageSelect { get; init; }
-    public IEntry Material { get; init; }
+    public IEntry Material { get; set; }
     public VfxParticleMaterialDefinition ParticleMaterial { get; set; } = new();
     public IVfxDistribution<float> SpawnRate { get; init; } = new VfxConstantDistribution<float>(0);
     public IReadOnlyList<VfxBurst> Bursts { get; init; } = [];

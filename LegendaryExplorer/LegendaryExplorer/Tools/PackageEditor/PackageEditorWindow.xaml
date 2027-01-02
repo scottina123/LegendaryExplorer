@@ -201,6 +201,7 @@
             <MenuItem Icon="{StaticResource LevelEditorMenuIcon}" Header="Open in Level Editor" Command="{Binding OpenExportInCommand}" CommandParameter="LevelEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource SFXGalaxyEditorMenuIcon}" Header="Open in SFXGalaxy Editor (LE3)" Command="{Binding OpenExportInCommand}" CommandParameter="SFXGalaxyEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource MaterialEditorMenuIcon}" Header="Open in Material Editor" Command="{Binding OpenExportInCommand}" CommandParameter="MaterialEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
+            <MenuItem Icon="{StaticResource MaterialEditorMenuIcon}" Header="Open in VFX Creator" Command="{Binding OpenExportInCommand}" CommandParameter="VfxCreator" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Rebuild Terrain Shaders" ToolTip="Compiles this terrain's cached materials (or those of this package's terrains using this terrain material) from their layers' materials"
                       Command="{Binding RebuildTerrainShadersCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
 
@@ -341,6 +342,7 @@
                         <MenuItem Header="Interp Editor" Tag="InterpEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource InterpEditorMenuIcon}"/>
                         <MenuItem Header="Level Editor" Tag="LevelEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource LevelEditorMenuIcon}"/>
                         <MenuItem Header="Material Editor" Tag="MaterialEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource MaterialEditorMenuIcon}"/>
+                        <MenuItem Header="VFX Creator" Tag="VfxCreator" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource MaterialEditorMenuIcon}"/>
                         <MenuItem Header="Meshplorer" Tag="Meshplorer" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource MeshplorerMenuIcon}"/>
                         <MenuItem Header="Pathfinding Editor" Tag="PathfindingEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource PathfindingEditorMenuIcon}"/>
                         <MenuItem Header="Sequence Editor" Tag="SequenceEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource SequenceEditorMenuIcon}"/>
@@ -418,7 +420,9 @@
                     <MenuItem Header="Create new InterpActor" Command="{Binding CreateInterpActorCommand}"
                               ToolTip="Creates a new InterpActor with a StaticMeshComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new Emitter" Command="{Binding CreateEmitterCommand}"
-                              ToolTip="Creates a new Emitter with a ParticleSystemComponent in the level (or package) and registers it in Level.Actors"/>
+                              ToolTip="Creates a new Emitter using an existing VFX or launches the VFX Creator to author a new ParticleSystem"/>
+                    <MenuItem Header="Create new ParticleSystem (VFX Creator)…" Command="{Binding CreateParticleSystemCommand}"
+                              ToolTip="Open the VFX Creator to generate a new ParticleSystem, materials, and procedural textures in this package"/>
                     <MenuItem Header="Create new DecalActor" Command="{Binding CreateDecalActorCommand}"
                               ToolTip="Creates a new DecalActor with a DecalComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new LensFlareSource" Command="{Binding CreateLensFlareSourceCommand}"

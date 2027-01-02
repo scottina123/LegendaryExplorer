@@ -107,6 +107,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private void EditInVfxCreator_Click(object sender, RoutedEventArgs e)
+        {
+            if (CurrentLoadedExport is null) return;
+            ExportEntry psys = ResolveParticleSystem(CurrentLoadedExport, VfxPreview.RenderContext.PackageCache);
+            if (psys is not null)
+            {
+                Tools.VfxCreator.UI.VfxCreatorWindow.OpenStandalone(psys.FileRef, psys, Window.GetWindow(this),
+                    emitter: CurrentLoadedExport == psys ? null : CurrentLoadedExport);
+            }
+            else
+            {
+                Tools.VfxCreator.UI.VfxCreatorWindow.OpenStandalone(CurrentLoadedExport.FileRef, owner: Window.GetWindow(this));
+            }
+        }
+
         private void LoadParticleSystemPreview(ExportEntry exportEntry)
         {
             try

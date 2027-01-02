@@ -73,6 +73,42 @@ internal static class CompiledMaterialParameterNames
         return names.OrderBy(name => name.Instanced, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>
+    /// The texture parameters that a Material, or a MaterialInstance with its own shaders, samples. Each comes with the texture it has by
+    /// default, which is null if that isn't in the material's data.
+    /// </summary>
+    internal static IEnumerable<(NameReference Name, IEntry Default)> GetTextureParameters(ExportEntry material, PackageCache cache = null)
+    {
+        MaterialResource resource;
+        StaticParameterSet parameterSet;
+        if (material.IsA("Material"))
+        {
+            resource = ObjectBinary.From<Material>(material, cache).SM3MaterialResource;
+            parameterSet = (StaticParameterSet)resource.ID;
+        }
+        else if (material.GetProperty<BoolProperty>("bHasStaticPermutationResource", cache)?.Value == true)
+        {
+            var binary = ObjectBinary.From<MaterialInstance>(material, cache);
+            resource = binary.SM3StaticPermutationResource;
+            parameterSet = binary.SM3StaticParameterSet;
+        }
+        else
+        {
+            return [];
+        }
+
+        bool indexIsEntry = material.Game is MEGame.ME1 or MEGame.ME2;
+        MaterialUniformExpressionTexture[] expressions = indexIsEntry
+            ? resource.Uniform2DTextureExpressions
+            : FindShaderMap(material, parameterSet, cache, null)?.Uniform2DTextureExpressions;
+        return (expressions ?? []).OfType<MaterialUniformExpressionTextureParameter>().Select(parameter =>
+        {
+            int index = parameter.TextureIndex;
+            if (!indexIsEntry) index = (uint)index < resource.UniformExpressionTextures.Length ? resource.UniformExpressionTextures[index] : 0;
+            return (parameter.ParameterName, material.FileRef.GetEntry(index));
+        }).ToList();
+    }
+
     private static bool IsSupportedArray(string arrayName) =>
         arrayName is "ScalarParameterValues" or "VectorParameterValues" or "TextureParameterValues";
 
